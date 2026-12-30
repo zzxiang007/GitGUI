@@ -25,10 +25,12 @@ export interface GraphGeom {
   nodeX: number
   nodeY: number
   nodeColor: string
+  /** 本行所有分支线（含穿行线）横向占据到的最右位置，用于让文案对齐到最近的分支线之后 */
+  maxX: number
 }
 
 export const LANE_W = 12
-export const ROW_H = 44
+export const ROW_H = 46
 
 const PALETTE = ['#4a86b8', '#4a9670', '#c4884a', '#8276bf', '#c4667a', '#3a909c', '#8e939c']
 
@@ -105,33 +107,42 @@ export function graphGeometry(row: GraphRow, laneW = LANE_W, rowH = ROW_H): Grap
   const paths: { d: string; color: string }[] = []
   const inSet = new Set(row.inLanes)
 
+  const nodeX = x(row.lane)
+  let maxX = nodeX
+  const c1 = mid * 0.4
+  const c2 = mid * 0.4
   for (let i = 0; i < row.before.length; i++) {
     const hash = row.before[i]
     if (!hash || inSet.has(i)) continue
     if (row.after[i] === hash) {
+      maxX = Math.max(maxX, x(i))
       paths.push({ d: `M ${x(i)} 0 L ${x(i)} ${rowH}`, color: row.beforeColors[i] || row.color })
     }
   }
 
-  const nodeX = x(row.lane)
   for (const i of row.inLanes) {
     if (i === row.lane) {
       paths.push({ d: `M ${nodeX} 0 L ${nodeX} ${mid}`, color: row.beforeColors[i] || row.color })
     } else {
       const xi = x(i)
-      paths.push({ d: `M ${xi} 0 C ${xi} ${mid * 0.55}, ${nodeX} ${mid * 0.45}, ${nodeX} ${mid}`, color: row.beforeColors[i] || row.color })
+      maxX = Math.max(maxX, xi)
+      paths.push({ d: `M ${xi} 0 C ${xi} ${c1}, ${nodeX} ${c2}, ${nodeX} ${mid}`, color: row.beforeColors[i] || row.color })
     }
   }
 
+  const down = rowH - mid
+  const d1 = mid + down * 0.4
+  const d2 = mid + down * 0.4
   for (const j of row.outLanes) {
     const xj = x(j)
     const color = j === row.lane ? row.color : row.afterColors[j] || row.color
     if (j === row.lane) {
       paths.push({ d: `M ${nodeX} ${mid} L ${nodeX} ${rowH}`, color })
     } else {
-      paths.push({ d: `M ${nodeX} ${mid} C ${nodeX} ${mid + (rowH - mid) * 0.45}, ${xj} ${mid + (rowH - mid) * 0.55}, ${xj} ${rowH}`, color })
+      maxX = Math.max(maxX, xj)
+      paths.push({ d: `M ${nodeX} ${mid} C ${nodeX} ${d1}, ${xj} ${d2}, ${xj} ${rowH}`, color })
     }
   }
 
-  return { paths, nodeX, nodeY: mid, nodeColor: row.color }
+  return { paths, nodeX, nodeY: mid, nodeColor: row.color, maxX }
 }

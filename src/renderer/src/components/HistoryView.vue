@@ -14,6 +14,7 @@ import {
   cancelCommitPrefetch,
   toast,
   errText,
+  openFileCtxMenu,
   clearFileHistory
 } from '../store'
 import { usePaneResize } from '../usePaneResize'
@@ -26,18 +27,18 @@ import { LANE_W, ROW_H, layoutGraph, graphGeometry, type GraphGeom } from '../gr
 import { avatarInitial, avatarStyle } from '../avatar'
 import { splitStyledSubject, typeColor } from '../commitTypes'
 
-const MAX_GRAPH_W = 84
+const MAX_GRAPH_W = 96
 
 const graph = computed(() => {
   const layout = layoutGraph(state.commits)
   const lanes = Math.max(1, layout.lanes)
-  const laneW = lanes > 32 ? Math.max(2.8, 108 / lanes) : Math.max(4, Math.min(12.5, MAX_GRAPH_W / lanes))
+  const laneW = lanes > 32 ? Math.max(2.8, 108 / lanes) : Math.max(4, Math.min(14, MAX_GRAPH_W / lanes))
   const width = Math.max(LANE_W, Math.ceil(lanes * laneW))
-  const strokeW = laneW >= 8 ? 1.6 : laneW >= 4.5 ? 1.45 : 1.2
-  const nodeR = laneW >= 10 ? 4.2 : laneW >= 6 ? 3.4 : 2.6
+  const strokeW = laneW >= 10 ? 1.05 : laneW >= 6 ? 0.95 : laneW >= 4 ? 0.85 : 0.75
+  const nodeR = laneW >= 10 ? 3.3 : laneW >= 6 ? 2.8 : laneW >= 4 ? 2.3 : 1.8
   const map = new Map<string, GraphGeom>()
   for (const row of layout.rows) map.set(row.hash, graphGeometry(row, laneW, ROW_H))
-  return { width, strokeW, nodeR, map }
+  return { width, laneW, strokeW, nodeR, map }
 })
 
 const REF_ORDER: Record<string, number> = { head: 0, branch: 1, tag: 2, remote: 3 }
@@ -56,11 +57,19 @@ const commitList = computed(() => {
   }))
   return {
     width: g.width,
+    laneW: g.laneW,
     strokeW: g.strokeW,
     nodeR: g.nodeR,
     items
   }
 })
+
+/** 每个提交的文案起点对齐到本行最近（最右）的分支线之后，避免压线或留出多余空隙 */
+function rowTextInset(item: CommitItem): number {
+  const geom = item.geom
+  const rightX = geom ? geom.maxX : commitList.value.laneW / 2
+  return Math.round(8 + rightX + 13)
+}
 
 const DAY_H = 26
 
@@ -167,7 +176,7 @@ const rowYByHash = computed(() => {
 })
 
 const listEmptyText = computed(() => {
-  if (!state.commitsLoaded) return '正在加载提交…'
+  if (!state.commitsLoaded) return '加载中'
   if (!state.commits.length) return '还没有提交'
   return '没有匹配的提交'
 })
@@ -341,6 +350,11 @@ function onFileClick(path: string): void {
   selectDetailFile(path)
 }
 
+function onFileContextMenu(e: MouseEvent, path: string): void {
+  onFileClick(path)
+  openFileCtxMenu(e, path)
+}
+
 function onFileKey(e: KeyboardEvent): void {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
   e.preventDefault()
@@ -482,7 +496,7 @@ watch(
               role="option"
               :aria-selected="state.selectedCommit === x.item.commit.hash"
               :class="{ sel: state.selectedCommit === x.item.commit.hash }"
-              :style="{ height: ROW_H + 'px', top: x.y + 'px' }"
+              :style="{ height: ROW_H + 'px', top: x.y + 'px', paddingLeft: rowTextInset(x.item) + 'px' }"
               :title="commitTooltip(x.item.commit)"
               @click="onCommitClick(x.item.commit.hash)"
               @mouseenter="prefetchCommit(x.item.commit.hash)"
@@ -553,17 +567,17 @@ watch(
                     <circle
                       :cx="x.item.geom.nodeX"
                       :cy="x.item.geom.nodeY"
-                      :r="commitList.nodeR + 3.6"
+                      :r="commitList.nodeR + 3.8"
                       :fill="x.item.geom.nodeColor"
                       fill-opacity="0.16"
                     />
                     <circle
                       :cx="x.item.geom.nodeX"
                       :cy="x.item.geom.nodeY"
-                      :r="commitList.nodeR + 0.5"
+                      :r="commitList.nodeR + 0.4"
                       :fill="x.item.geom.nodeColor"
                       stroke="#fff"
-                      stroke-width="1.7"
+                      stroke-width="1.5"
                     />
                   </template>
                   <circle
@@ -573,7 +587,7 @@ watch(
                     :r="commitList.nodeR"
                     :fill="x.item.geom.nodeColor"
                     stroke="#fff"
-                    stroke-width="1.6"
+                    stroke-width="1.45"
                   />
                 </template>
               </g>
@@ -626,7 +640,8 @@ watch(
         <div class="cd-body-row">
           <div ref="filesPaneEl" class="cd-files" :style="filesPaneStyle">
             <div class="cd-files-head">
-              <span>改动文件 {{ state.detail.files.length }} 个</span>
+              <span>改动文件</span>
+              <span class="cd-files-count">{{ state.detail.files.length }}</span>
             </div>
             <div v-if="state.detail.files.length > 8" class="cd-files-search">
               <div class="search-wrap">
@@ -645,6 +660,7 @@ watch(
                 :class="{ active: f.path === state.detailFile }"
                 :title="f.path"
                 @click="onFileClick(f.path)"
+                @contextmenu.prevent.stop="onFileContextMenu($event, f.path)"
               >
                 <FileIcon :name="f.name" :size="18" />
                 <span class="cf-name">{{ f.name }}</span>
@@ -694,6 +710,7 @@ watch(
             <FileContentView
               v-if="state.detailFile && fullMode"
               :text="fullData?.text ?? ''"
+              :path="state.detailFile"
               :binary="fullData?.binary"
               :note="fullData?.note"
               :loading="fullLoading"
@@ -718,12 +735,11 @@ watch(
       </template>
       <div v-else class="cd-empty">
         <template v-if="state.detailLoading">
-          <span class="cd-empty-title">正在加载提交…</span>
+          <span class="cd-empty-title">加载中</span>
         </template>
         <template v-else>
           <span class="cd-empty-ico"><Icon name="commit" :size="20" :stroke="1.8" /></span>
           <span class="cd-empty-title">选择一条提交查看详情</span>
-          <span class="cd-empty-sub">这里会显示提交说明、改动文件与差异</span>
         </template>
       </div>
     </section>
@@ -805,13 +821,14 @@ watch(
   left: 0;
   right: 0;
   z-index: 1;
-  padding: 0 10px 0 calc(var(--graph-w, 0px) + 12px);
+  padding: 0 12px 0 28px;
   border-radius: 8px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   cursor: default;
+  overflow: hidden;
   transition: background 0.1s ease;
 }
 
@@ -827,7 +844,7 @@ watch(
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 15px;
+  height: 16px;
 }
 
 /* 日期分组头：滚动时吸附顶部，压住分支图线 */
@@ -841,8 +858,8 @@ watch(
   align-items: center;
   padding: 0 10px;
   background: var(--sidebar);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 550;
   letter-spacing: 0.2px;
   color: var(--ink-3);
 }
@@ -875,18 +892,18 @@ watch(
   flex: 0 1 auto;
   min-width: 0;
   max-width: 104px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: 4.5px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 10.5px;
-  font-weight: 600;
+  gap: 3.5px;
+  font-size: 11px;
+  font-weight: 550;
   letter-spacing: 0;
   line-height: 1;
-  background: rgba(var(--blue-rgb), 0.11);
-  color: var(--blue);
+  background: rgba(0, 0, 0, 0.045);
+  color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -903,18 +920,20 @@ watch(
 }
 
 .c-ref.head {
-  background: rgba(var(--blue-rgb), 0.16);
-  color: var(--blue-press);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 600;
 }
 
 .c-ref.branch {
-  background: rgba(var(--blue-rgb), 0.11);
-  color: var(--blue);
+  background: rgba(0, 0, 0, 0.055);
+  color: var(--ink-2);
 }
 
 .c-ref.remote {
-  background: rgba(0, 0, 0, 0.055);
-  color: var(--ink-2);
+  background: transparent;
+  color: var(--ink-3);
+  padding: 0 2px;
 }
 
 .c-ref.tag {
@@ -925,7 +944,7 @@ watch(
 .c-ref-more {
   flex: none;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink-3);
 }
 
@@ -961,8 +980,8 @@ watch(
 
 .c-avatar {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -977,7 +996,8 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 480;
   color: var(--ink-2);
 }
 
@@ -988,9 +1008,9 @@ watch(
 .c-subject {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
+  font-size: 13.5px;
+  font-weight: 450;
+  line-height: 19px;
   color: var(--ink);
   letter-spacing: -0.05px;
   white-space: nowrap;
@@ -1005,6 +1025,7 @@ watch(
 .c-scope {
   color: var(--ink-3);
   font-weight: 500;
+  margin-right: 4px;
 }
 
 .c-rest {
@@ -1015,7 +1036,8 @@ watch(
   flex: none;
   margin-left: auto;
   text-align: right;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 450;
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
   white-space: nowrap;
@@ -1065,7 +1087,7 @@ watch(
 
 .cd-top {
   flex: none;
-  padding: 18px 16px 16px;
+  padding: 16px 18px 14px;
   border-bottom: 1px solid var(--line-soft);
   background: #fff;
 }
@@ -1079,16 +1101,16 @@ watch(
 .cd-title {
   flex: 1;
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.25px;
+  letter-spacing: -0.2px;
   line-height: 1.4;
   word-break: break-word;
   user-select: text;
 }
 
 .cd-type {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .cd-scope {
@@ -1101,11 +1123,11 @@ watch(
 }
 
 .cd-meta {
-  margin-top: 7px;
+  margin-top: 6px;
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-3);
   flex-wrap: wrap;
 }
@@ -1138,20 +1160,20 @@ watch(
 .hash-btn {
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--ink-2);
-  background: rgba(0, 0, 0, 0.055);
-  padding: 2px 7px;
-  border-radius: 5px;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
+  color: var(--ink-3);
+  background: transparent;
+  padding: 2px 2px;
+  border-radius: 4px;
+  transition: color 0.12s ease;
 }
 
 .hash-btn:hover {
   color: var(--blue);
-  background: rgba(var(--blue-rgb), 0.1);
+  background: transparent;
 }
 
 .hash-btn:active {
-  transform: scale(0.95);
+  color: var(--blue-press);
 }
 
 .cd-body {
@@ -1169,12 +1191,13 @@ watch(
 
 .history .list-pane {
   position: relative;
-  width: clamp(280px, 26vw, 372px);
+  width: clamp(272px, 24vw, 340px);
   background: var(--sidebar);
 }
 
 .history .list-toolbar {
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: none;
+  padding: 12px 12px 6px;
 }
 
 .cd-body-row {
@@ -1187,12 +1210,12 @@ watch(
 
 .cd-files {
   position: relative;
-  width: clamp(190px, 18vw, 268px);
+  width: clamp(186px, 17vw, 248px);
   flex: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
   background: #fff;
 }
 
@@ -1202,18 +1225,23 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 40px;
+  height: 44px;
   padding: 0 16px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 500;
   letter-spacing: 0.1px;
   color: var(--ink-3);
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.cd-files-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-4);
 }
 
 .cd-files-search {
   flex: none;
-  padding: 0 8px 6px;
+  padding: 8px 8px 4px;
 }
 
 .cd-file-list {
@@ -1221,7 +1249,7 @@ watch(
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 0 7px 10px;
+  padding: 2px 7px 10px;
 }
 
 .cd-file {
@@ -1262,7 +1290,7 @@ watch(
   min-width: 0;
   font-family: var(--mono);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 450;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -1316,7 +1344,7 @@ watch(
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   padding: 32px;
   text-align: center;
   color: var(--ink-3);
@@ -1324,27 +1352,19 @@ watch(
 }
 
 .cd-empty-ico {
-  width: 52px;
-  height: 52px;
-  margin-bottom: 10px;
-  border-radius: 50%;
+  width: auto;
+  height: auto;
+  margin-bottom: 2px;
   display: inline-grid;
   place-items: center;
-  color: var(--ink-3);
-  background: var(--sidebar);
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  color: var(--ink-4);
+  background: transparent;
 }
 
 .cd-empty-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.cd-empty-sub {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 450;
   color: var(--ink-3);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 </style>
