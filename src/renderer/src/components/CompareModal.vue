@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { BranchCompare, CompareFile, DiffResult } from '@shared/types'
-import { state, closeCompare, doMergeBranch, loadBranches, loadRemoteRefs, errText, toast } from '../store'
+import { state, closeCompare, doMergeBranch, loadBranches, loadRemoteRefs, errText } from '../store'
 import { translateError } from '../errors'
 import DiffToolbar from './DiffToolbar.vue'
 import DiffView from './DiffView.vue'

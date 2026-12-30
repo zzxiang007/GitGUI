@@ -644,50 +644,6 @@ export async function mergeBranchAuto(repo: string, name: string): Promise<PullO
   return { ok: true }
 }
 
-/** 撤销某次提交（revert）：冲突时进入逐块解决流程 */
-export async function revertCommitAuto(repo: string, hash: string): Promise<PullOutcome> {
-  const pre = await clearSession(repo)
-  if (!pre.ok) return { ok: false, error: pre.error || '上一次冲突尚未处理' }
-  if (!hash || !(await revParse(repo, hash))) return { ok: false, error: '提交不存在' }
-  const preHead = await revParse(repo, 'HEAD')
-  const { branch } = await readHeadInfo(repo)
-  const label = await commitLabel(repo, hash)
-  const r = await runGit(repo, ['-c', 'merge.conflictStyle=diff3', 'revert', '--no-edit', hash], { timeout: 60000 })
-  if (await hasUnmerged(repo)) {
-    session = { repo, op: 'revert', phase: 'merge', stashed: false, preHead, stashRef: null, autoClose: true }
-    const payload = await collectPayload(repo, 'merge', 'revert', { localLabel: branch, remoteLabel: label })
-    if (payload.files.length) return { ok: false, needsResolve: payload }
-    const cont = await continueOp(repo, 'revert')
-    session = null
-    if (cont.code !== 0) return { ok: false, error: errLine(cont) }
-    return { ok: true }
-  }
-  if (r.code !== 0) return { ok: false, error: errLine(r) }
-  return { ok: true }
-}
-
-/** 拣选某次提交（cherry-pick）：冲突时进入逐块解决流程 */
-export async function cherryPickAuto(repo: string, hash: string): Promise<PullOutcome> {
-  const pre = await clearSession(repo)
-  if (!pre.ok) return { ok: false, error: pre.error || '上一次冲突尚未处理' }
-  if (!hash || !(await revParse(repo, hash))) return { ok: false, error: '提交不存在' }
-  const preHead = await revParse(repo, 'HEAD')
-  const { branch } = await readHeadInfo(repo)
-  const label = await commitLabel(repo, hash)
-  const r = await runGit(repo, ['-c', 'merge.conflictStyle=diff3', 'cherry-pick', hash], { timeout: 60000 })
-  if (await hasUnmerged(repo)) {
-    session = { repo, op: 'cherry', phase: 'merge', stashed: false, preHead, stashRef: null, autoClose: true }
-    const payload = await collectPayload(repo, 'merge', 'cherry', { localLabel: branch, remoteLabel: label })
-    if (payload.files.length) return { ok: false, needsResolve: payload }
-    const cont = await continueOp(repo, 'cherry')
-    session = null
-    if (cont.code !== 0) return { ok: false, error: errLine(cont) }
-    return { ok: true }
-  }
-  if (r.code !== 0) return { ok: false, error: errLine(r) }
-  return { ok: true }
-}
-
 /** 取出手动 stash：冲突时进入逐块解决流程，解决后丢弃该 stash；取消时保留 stash */
 export async function stashPopAuto(repo: string, ref: string): Promise<PullOutcome> {
   const pre = await clearSession(repo)

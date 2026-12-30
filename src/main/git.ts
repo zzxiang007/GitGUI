@@ -19,7 +19,6 @@ import type {
   FileEntry,
   FileStatus,
   HeatDay,
-  LastCommitInfo,
   OpenResult,
   PendingState,
   RemoteBranchInfo,
@@ -570,44 +569,9 @@ export async function commitChanges(repoPath: string, title: string, desc: strin
   return { ok: true }
 }
 
-export async function amendCommit(repoPath: string, title: string, desc: string): Promise<ActionResult> {
-  if (!(await revParseOk(repoPath, 'HEAD'))) return { ok: false, error: '还没有可修正的提交' }
-  const t = title.trim()
-  if (!t) return { ok: false, error: '提交说明不能为空' }
-  let msg = t
-  if (desc.trim()) msg += '\n\n' + desc.trim()
-  const r = await runGit(repoPath, ['commit', '--amend', '-F', '-'], { input: msg, timeout: 30000 })
-  if (r.code !== 0) return { ok: false, error: errLine(r) }
-  return { ok: true }
-}
-
 async function revParseOk(repoPath: string, ref: string): Promise<boolean> {
   const r = await runGit(repoPath, ['rev-parse', '-q', '--verify', ref], { timeout: 5000 })
   return r.code === 0
-}
-
-export async function lastCommitMessage(repoPath: string): Promise<LastCommitInfo | null> {
-  if (!(await revParseOk(repoPath, 'HEAD'))) return null
-  const r = await runGit(repoPath, ['log', '-1', '--format=%s%x1f%b'], { timeout: 10000 })
-  if (r.code !== 0) return null
-  const [subject = '', body = ''] = r.stdout.replace(/\r?\n$/, '').split('\x1f')
-  return { subject, body: body.trim() }
-}
-
-export async function undoLastCommit(repoPath: string): Promise<ActionResult> {
-  if (!(await revParseOk(repoPath, 'HEAD'))) return { ok: false, error: '还没有可撤销的提交' }
-  if (await revParseOk(repoPath, 'HEAD~1')) {
-    return toResult(await runGit(repoPath, ['reset', '--soft', 'HEAD~1'], { timeout: 30000 }))
-  }
-  const r = await runGit(repoPath, ['update-ref', '-d', 'HEAD'], { timeout: 10000 })
-  if (r.code !== 0) return { ok: false, error: errLine(r) }
-  return { ok: true }
-}
-
-export async function resetTo(repoPath: string, hash: string, mode: 'soft' | 'mixed' | 'hard'): Promise<ActionResult> {
-  if (!hash || !(await revParseOk(repoPath, hash))) return { ok: false, error: '提交不存在' }
-  if (!['soft', 'mixed', 'hard'].includes(mode)) return { ok: false, error: '不支持的回退方式' }
-  return toResult(await runGit(repoPath, ['reset', `--${mode}`, hash], { timeout: 60000 }))
 }
 
 export async function discardAllChanges(repoPath: string): Promise<ActionResult> {
@@ -805,13 +769,6 @@ export async function createBranch(repoPath: string, name: string): Promise<Acti
   return toResult(await runGit(repoPath, ['switch', '-c', n], { timeout: 30000 }))
 }
 
-export async function createBranchAt(repoPath: string, name: string, hash: string): Promise<ActionResult> {
-  const n = name.trim()
-  if (!n) return { ok: false, error: '分支名不能为空' }
-  if (!hash || !(await revParseOk(repoPath, hash))) return { ok: false, error: '提交不存在' }
-  return toResult(await runGit(repoPath, ['switch', '-c', n, hash], { timeout: 30000 }))
-}
-
 export async function deleteBranch(repoPath: string, name: string): Promise<ActionResult> {
   return toResult(await runGit(repoPath, ['branch', '-d', name], { timeout: 20000 }))
 }
@@ -853,17 +810,6 @@ export async function checkoutRemote(repoPath: string, fullName: string): Promis
   return toResult(await runGit(repoPath, ['switch', '-c', short, '--track', fullName], { timeout: 30000 }))
 }
 
-export async function deleteRemoteBranch(repoPath: string, fullName: string): Promise<ActionResult> {
-  const remotesR = await runGit(repoPath, ['remote'], { timeout: 5000 })
-  const remotes = remotesR.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-  const remote = remotes.filter((n) => fullName.startsWith(n + '/')).sort((a, b) => b.length - a.length)[0]
-  if (!remote) return { ok: false, error: '找不到对应的远端' }
-  const branch = fullName.slice(remote.length + 1)
-  if (!branch) return { ok: false, error: '无效的远程分支' }
-  const r = await runGit(repoPath, ['push', remote, '--delete', branch], { timeout: 60000 })
-  return toResult(r)
-}
-
 export async function listTags(repoPath: string): Promise<TagInfo[]> {
   const r = await runGit(
     repoPath,
@@ -888,11 +834,6 @@ export async function createTag(repoPath: string, name: string): Promise<ActionR
   if (!(await revParseOk(repoPath, 'HEAD'))) return { ok: false, error: '还没有提交，无法创建标签' }
   if (await revParseOk(repoPath, `refs/tags/${n}`)) return { ok: false, error: '标签已存在' }
   return toResult(await runGit(repoPath, ['tag', n], { timeout: 10000 }))
-}
-
-export async function deleteTag(repoPath: string, name: string): Promise<ActionResult> {
-  if (!name) return { ok: false, error: '无效的标签' }
-  return toResult(await runGit(repoPath, ['tag', '-d', name], { timeout: 10000 }))
 }
 
 export async function pushTag(repoPath: string, name: string): Promise<ActionResult> {
@@ -921,11 +862,6 @@ export async function stashSave(repoPath: string, message: string): Promise<Acti
   if (r.code !== 0) return { ok: false, error: errLine(r) }
   if (/No local changes to save/i.test(r.stdout + r.stderr)) return { ok: false, error: '没有可暂存的改动' }
   return { ok: true }
-}
-
-export async function stashDrop(repoPath: string, ref: string): Promise<ActionResult> {
-  if (!/^stash@\{\d+\}$/.test(ref)) return { ok: false, error: '无效的 Stash 引用' }
-  return toResult(await runGit(repoPath, ['stash', 'drop', ref], { timeout: 10000 }))
 }
 
 export async function fetchRemote(repoPath: string): Promise<ActionResult> {

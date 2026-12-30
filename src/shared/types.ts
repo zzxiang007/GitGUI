@@ -58,11 +58,6 @@ export interface StashEntry {
   date: string
 }
 
-export interface LastCommitInfo {
-  subject: string
-  body: string
-}
-
 export interface ConfirmAction {
   key: string
   text: string
