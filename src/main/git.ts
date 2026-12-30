@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 import type {
   ActionResult,
@@ -14,6 +15,7 @@ import type {
   CompareFile,
   ContributorStat,
   DiffResult,
+  FileBranchDiff,
   FileEntry,
   FileStatus,
   HeatDay,
@@ -1353,6 +1355,158 @@ export async function compareFileDiff(repoPath: string, base: string, head: stri
   if (/^Binary files .* differ$/m.test(r.stdout)) return { text: '', binary: true }
   if (r.stdout.length > 6_000_000) return { text: '', binary: false, note: '差异过大，无法内联预览' }
   return { text: r.stdout, binary: false }
+}
+
+const FILE_BRANCH_MAX_BYTES = 8 * 1024 * 1024
+
+function safeRepoRel(p: string): string {
+  const rel = p.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!rel || rel.startsWith('/') || /^[A-Za-z]:/.test(rel) || rel.split('/').some((s) => !s || s === '..')) {
+    throw new Error('非法文件路径')
+  }
+  return rel
+}
+
+function looksBinaryBuffer(buf: Buffer): boolean {
+  return buf.subarray(0, 8000).includes(0)
+}
+
+function normalizeEolBuffer(buf: Buffer): Buffer {
+  // 按字节把 CRLF 规整为 LF，避免换行符差异淹没真实改动
+  let hasCrlf = false
+  for (let i = 0; i + 1 < buf.length; i++) {
+    if (buf[i] === 0x0d && buf[i + 1] === 0x0a) {
+      hasCrlf = true
+      break
+    }
+  }
+  if (!hasCrlf) return buf
+  const out = Buffer.allocUnsafe(buf.length)
+  let n = 0
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 0x0d && buf[i + 1] === 0x0a) continue
+    out[n++] = buf[i]
+  }
+  return out.subarray(0, n)
+}
+
+function rewriteNoIndexHeaders(text: string, rel: string, oldMissing: boolean, newMissing: boolean): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('diff --git ')) return `diff --git a/${rel} b/${rel}`
+      if (line === '--- a/old') return `--- a/${rel}`
+      if (line === '+++ b/new') return `+++ b/${rel}`
+      const m = line.match(/^Binary files (a\/old|\/dev\/null) and (b\/new|\/dev\/null) differ$/)
+      if (m) {
+        const left = oldMissing || m[1] === '/dev/null' ? '/dev/null' : `a/${rel}`
+        const right = newMissing || m[2] === '/dev/null' ? '/dev/null' : `b/${rel}`
+        return `Binary files ${left} and ${right} differ`
+      }
+      return line
+    })
+    .join('\n')
+}
+
+function countDiffStats(text: string): { additions: number; deletions: number } {
+  let inHunk = false
+  let additions = 0
+  let deletions = 0
+  for (const line of text.split('\n')) {
+    if (line.startsWith('@@')) {
+      inHunk = true
+      continue
+    }
+    if (!inHunk) continue
+    if (line.startsWith('+')) additions++
+    else if (line.startsWith('-')) deletions++
+  }
+  return { additions, deletions }
+}
+
+/** 工作区文件（含已暂存 / 未暂存 / 未跟踪内容）与指定分支最新提交中的同名文件对比 */
+export async function fileBranchDiff(repoPath: string, branch: string, path: string): Promise<FileBranchDiff> {
+  if (!(await verifyRef(repoPath, branch))) throw new Error('要对比的分支不存在')
+  const rel = safeRepoRel(path)
+  const spec = `${branch}:${rel}`
+
+  let localBuf: Buffer | null = null
+  try {
+    const full = join(repoPath, rel)
+    const st = await fs.stat(full)
+    if (!st.isFile()) throw new Error('只能对比普通文件')
+    if (st.size > FILE_BRANCH_MAX_BYTES) {
+      return { text: '', binary: false, note: '文件过大，无法内联对比', additions: 0, deletions: 0, branchMissing: false, localMissing: false }
+    }
+    localBuf = await fs.readFile(full)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code
+    if (code !== 'ENOENT') throw e
+  }
+
+  let branchBuf: Buffer | null = null
+  let branchExists = false
+  let branchType = ''
+  const typeR = await runGit(repoPath, ['cat-file', '-t', spec], { timeout: 8000 })
+  if (typeR.code === 0) {
+    branchExists = true
+    branchType = typeR.stdout.trim()
+  }
+  if (branchExists && branchType !== 'blob') throw new Error('该路径在分支中不是普通文件')
+  if (branchExists) {
+    const sizeR = await runGit(repoPath, ['cat-file', '-s', spec], { timeout: 8000 })
+    const size = sizeR.code === 0 ? parseInt(sizeR.stdout.trim(), 10) || 0 : 0
+    if (size > FILE_BRANCH_MAX_BYTES) {
+      return { text: '', binary: false, note: '文件过大，无法内联对比', additions: 0, deletions: 0, branchMissing: false, localMissing: localBuf === null }
+    }
+    const blobR = await runGitBuffer(repoPath, ['show', spec], { timeout: 20000, maxBytes: FILE_BRANCH_MAX_BYTES + 1 })
+    if (blobR.code === -2) {
+      return { text: '', binary: false, note: '文件过大，无法内联对比', additions: 0, deletions: 0, branchMissing: false, localMissing: localBuf === null }
+    }
+    if (blobR.code !== 0) throw new Error(errLine({ code: blobR.code, stdout: '', stderr: blobR.stderr }, '读取分支文件失败'))
+    branchBuf = blobR.stdout
+  }
+
+  const branchMissing = branchBuf === null
+  const localMissing = localBuf === null
+  const base = { additions: 0, deletions: 0, branchMissing, localMissing }
+  if (branchMissing && localMissing) {
+    return { ...base, text: '', binary: false, note: '工作区和分支中都没有这个文件' }
+  }
+
+  const binary = (branchBuf !== null && looksBinaryBuffer(branchBuf)) || (localBuf !== null && looksBinaryBuffer(localBuf))
+  if (binary) {
+    if (branchBuf && localBuf && branchBuf.equals(localBuf)) return { ...base, text: '', binary: false }
+    return { ...base, text: '', binary: true }
+  }
+
+  const oldBuf = branchBuf ? normalizeEolBuffer(branchBuf) : null
+  const newBuf = localBuf ? normalizeEolBuffer(localBuf) : null
+  if (oldBuf && newBuf && oldBuf.equals(newBuf)) return { ...base, text: '', binary: false }
+
+  const dir = await fs.mkdtemp(join(tmpdir(), 'gitgui-fcmp-'))
+  try {
+    if (oldBuf) await fs.writeFile(join(dir, 'old'), oldBuf)
+    if (newBuf) await fs.writeFile(join(dir, 'new'), newBuf)
+    const oldArg = oldBuf ? 'old' : '/dev/null'
+    const newArg = newBuf ? 'new' : '/dev/null'
+    const r = await runGitBuffer(
+      dir,
+      ['-c', 'core.autocrlf=false', 'diff', '--no-color', '--no-index', '-U3', '--no-renames', '--', oldArg, newArg],
+      { timeout: 20000, maxBytes: 6_000_000 }
+    )
+    if (r.code === -2) return { ...base, text: '', binary: false, note: '差异过大，无法内联预览' }
+    if (r.code !== 0 && r.code !== 1) {
+      throw new Error(errLine({ code: r.code, stdout: '', stderr: r.stderr }, '读取文件对比失败'))
+    }
+    let text = r.stdout.toString('utf8')
+    if (/^Binary files .* differ$/m.test(text)) return { ...base, text: '', binary: true }
+    text = rewriteNoIndexHeaders(text, rel, branchMissing, localMissing)
+    const stats = countDiffStats(text)
+    return { ...base, ...stats, text, binary: false }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 }
 
 /** 读取指定提交里的完整文件文本（用于核对旧版本原文） */

@@ -98,10 +98,18 @@ function registerIpc(): void {
       if (r.ok && r.status) status = r.status
     } else if (currentRepo) {
       status = await git.getStatus(currentRepo).catch(() => null)
+    } else if (!argValue('--ui=') && !argValue('--screenshot=')) {
+      // 启动直接进入上次打开仓库的变更视图；仓库不可用时回落欢迎页
+      const last = loadRecent()[0]
+      if (last) {
+        const r = await openRepo(last.path)
+        if (r.ok && r.status) status = r.status
+      }
     }
     return { status, recent: loadRecent(), view, open: argValue('--ui='), dir: argValue('--dir='), tab: argValue('--uitab=') }
   })
 
+  ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('fs:listDir', (_e, p: string) => fsNav.listDir(p))
   ipcMain.handle('fs:drives', () => fsNav.listDrives())
 
@@ -191,6 +199,9 @@ function registerIpc(): void {
   ipcMain.handle('git:compareBranches', (_e, base: string, head: string) => git.compareBranches(requireRepo(), base, head))
   ipcMain.handle('git:compareFileDiff', (_e, base: string, head: string, p: string) =>
     git.compareFileDiff(requireRepo(), base, head, p)
+  )
+  ipcMain.handle('git:fileBranchDiff', (_e, branch: string, p: string) =>
+    git.fileBranchDiff(requireRepo(), branch, p)
   )
   ipcMain.handle('git:stats', (_e, key?: string) => git.getStats(requireRepo(), typeof key === 'string' ? key : undefined))
 

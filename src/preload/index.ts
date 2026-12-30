@@ -53,6 +53,7 @@ const api: GitApi = {
   blameFile: (path) => ipcRenderer.invoke('git:blame', path),
   compareBranches: (base, head) => ipcRenderer.invoke('git:compareBranches', base, head),
   compareFileDiff: (base, head, path) => ipcRenderer.invoke('git:compareFileDiff', base, head, path),
+  fileBranchDiff: (branch, path) => ipcRenderer.invoke('git:fileBranchDiff', branch, path),
   stats: (key?: string) => ipcRenderer.invoke('git:stats', key),
   reveal: (path) => ipcRenderer.invoke('shell:reveal', path),
   openFile: (relPath) => ipcRenderer.invoke('shell:openFile', relPath),
@@ -64,12 +65,13 @@ const api: GitApi = {
   onMaximized: (cb) => {
     ipcRenderer.on('win:maximized', (_e, v: boolean) => cb(v))
   },
+  appVersion: () => ipcRenderer.invoke('app:version'),
   updateState: () => ipcRenderer.invoke('updater:state'),
   onUpdateState: (cb) => {
     ipcRenderer.on('updater:state', (_e, v) => cb(v))
   },
   installUpdate: () => ipcRenderer.send('updater:install'),
-  checkUpdate: () => ipcRenderer.send('updater:check')
+  checkUpdate: () => ipcRenderer.invoke('updater:check')
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -293,10 +293,26 @@ export interface DiffResult {
   note?: string
 }
 
+/** 工作区文件与指定分支版本的对比结果（旧版本=分支，新版本=工作区） */
+export interface FileBranchDiff extends DiffResult {
+  additions: number
+  deletions: number
+  /** 分支最新提交中没有这个文件 */
+  branchMissing: boolean
+  /** 工作区中没有这个文件（已删除） */
+  localMissing: boolean
+}
+
 export interface UpdateState {
-  status: 'idle' | 'downloading' | 'ready'
+  status: 'idle' | 'checking' | 'downloading' | 'ready'
   version: string
   percent: number
+}
+
+export interface UpdateCheckResult {
+  status: 'latest' | 'downloading' | 'ready' | 'error'
+  version?: string
+  message?: string
 }
 
 export interface GitApi {
@@ -349,6 +365,7 @@ export interface GitApi {
   blameFile(path: string): Promise<BlameData>
   compareBranches(base: string, head: string): Promise<BranchCompare>
   compareFileDiff(base: string, head: string, path: string): Promise<DiffResult>
+  fileBranchDiff(branch: string, path: string): Promise<FileBranchDiff>
   stats(key?: string): Promise<StatsData>
   reveal(path?: string): Promise<void>
   openFile(relPath: string): Promise<void>
@@ -358,8 +375,9 @@ export interface GitApi {
   winClose(): void
   isMaximized(): Promise<boolean>
   onMaximized(cb: (v: boolean) => void): void
+  appVersion(): Promise<string>
   updateState(): Promise<UpdateState>
   onUpdateState(cb: (v: UpdateState) => void): void
   installUpdate(): void
-  checkUpdate(): void
+  checkUpdate(): Promise<UpdateCheckResult>
 }
