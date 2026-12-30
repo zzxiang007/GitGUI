@@ -150,6 +150,7 @@ let toastLeft = 0
 let toastSince = 0
 let toastPinned = false
 let toastHovered = false
+let errorToastSeq = 0
 
 function armToast(ms: number): void {
   if (toastTimer) window.clearTimeout(toastTimer)
@@ -175,6 +176,7 @@ function releaseToast(): void {
 }
 
 export function toast(msg: string, err = false): void {
+  if (err) errorToastSeq++
   const friendly = err ? translateError(msg) : msg
   state.toast = { msg: friendly, err, raw: err && friendly !== msg ? msg : undefined }
   toastPinned = false
@@ -2110,6 +2112,7 @@ export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
     }
   }
   const publishing = kind === 'push' && !state.status.upstream && !state.status.unborn
+  const errBefore = errorToastSeq
   state.busy = true
   state.syncAction = kind
   try {
@@ -2118,12 +2121,12 @@ export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
       toast(res.error || '操作失败', true)
       return
     }
-    toast(kind === 'fetch' ? '已抓取' : publishing ? '分支已发布' : '已推送')
     state.commitsLoaded = false
     await refresh()
     if (state.view === 'history') await loadCommits()
     if (state.statsOpen) await loadStats()
     else scheduleStatsPrefetch(400)
+    if (errorToastSeq === errBefore) toast(kind === 'fetch' ? '已抓取' : publishing ? '分支已发布' : '已推送')
   } catch (e) {
     toast(errText(e), true)
   } finally {
@@ -2133,13 +2136,14 @@ export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
 }
 
 async function afterPullDone(msg: string, warning?: string): Promise<void> {
+  const errBefore = errorToastSeq
   state.commitsLoaded = false
   await refresh()
   if (state.view === 'history') await loadCommits()
   if (state.statsOpen) await loadStats()
   else scheduleStatsPrefetch(400)
   if (warning) toast(warning, true)
-  else toast(msg)
+  else if (errorToastSeq === errBefore) toast(msg)
 }
 
 async function doPull(): Promise<void> {
