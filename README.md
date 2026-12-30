@@ -7,7 +7,7 @@
 <p align="center">轻量级 Git 客户端</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.14-0071e3" alt="version 0.1.14">
+  <img src="https://img.shields.io/badge/version-0.1.16-0071e3" alt="version 0.1.16">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-6e6e73" alt="platform Windows 10 / 11 x64">
   <img src="https://img.shields.io/badge/language-简体中文-248a3d" alt="language 简体中文">
 </p>
@@ -179,7 +179,7 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 | 打包 | electron-builder + NSIS（自绘安装器脚本 `build/installer.nsi`） |
 | 包管理 | pnpm |
 
-界面字体使用内置的 Source Sans 3 与 Noto Sans SC，等宽内容使用内置的 Source Code Pro；完整文件预览由 highlight.js 提供语法高亮。
+界面字体使用内置的 Inter 与 Noto Sans SC，等宽内容使用内置的 Cascadia Code；完整文件预览由 highlight.js 提供语法高亮。
 
 ## 项目结构
 
@@ -266,4 +266,4 @@ pnpm dist:linux    # 先递增补丁版本，再构建 AppImage
 
 ## 声明
 
-本项目为个人自用工具，仓库暂未附带开源许可证。Electron、Vue、electron-builder、electron-updater、pdfjs-dist、highlight.js、Source Sans 3、Source Code Pro、Noto Sans SC 等归各自作者所有（highlight.js 为 BSD-3-Clause，Source Sans 3、Source Code Pro、Noto Sans SC 为 SIL OFL 1.1）；文件图标由本项目 `scripts/sync-file-icons.mjs` 自行绘制生成。
+本项目为个人自用工具，仓库暂未附带开源许可证。Electron、Vue、electron-builder、electron-updater、pdfjs-dist、highlight.js、Inter、Cascadia Code、Noto Sans SC 等归各自作者所有（highlight.js 为 BSD-3-Clause，Inter、Cascadia Code、Noto Sans SC 为 SIL OFL 1.1）；文件图标由本项目 `scripts/sync-file-icons.mjs` 自行绘制生成。

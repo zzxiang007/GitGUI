@@ -26,9 +26,9 @@
   --red-tint: rgba(215, 0, 21, 0.08);
   --amber: #b25000;
   --amber-tint: rgba(178, 80, 0, 0.12);
-  /* 界面：Source Sans 3 + Noto Sans SC；代码：Source Code Pro（均随包内置） */
-  --font: "Source Sans 3 Variable", "Noto Sans SC Variable", sans-serif;
-  --mono: "Source Code Pro Variable", "Noto Sans SC Variable", monospace;
+  /* 界面：Inter + Noto Sans SC；代码：Cascadia Code（均随包内置） */
+  --font: "Inter Variable", "Noto Sans SC Variable", sans-serif;
+  --mono: "Cascadia Code Variable", "Noto Sans SC Variable", monospace;
 }
 
 * {

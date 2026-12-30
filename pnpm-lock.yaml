@@ -12,13 +12,13 @@ importers:
         specifier: ^6.8.11
         version: 6.8.11(supports-color@7.2.0)
     devDependencies:
-      '@fontsource-variable/noto-sans-sc':
+      '@fontsource-variable/cascadia-code':
         specifier: 6.0.1
         version: 6.0.1
-      '@fontsource-variable/source-code-pro':
-        specifier: 6.0.2
-        version: 6.0.2
-      '@fontsource-variable/source-sans-3':
+      '@fontsource-variable/inter':
+        specifier: 6.0.1
+        version: 6.0.1
+      '@fontsource-variable/noto-sans-sc':
         specifier: 6.0.1
         version: 6.0.1
       '@types/node':
@@ -312,14 +312,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@fontsource-variable/cascadia-code@6.0.1':
+    resolution: {integrity: sha512-fqBI1JV/GzVnx2aSCRIJxWx1FWv4zjdLIkJ5PeF915fe5VmXAGSVJO3JqKzEkBgAbSUDl6NGks+IQeLxFaOgLQ==}
+
+  '@fontsource-variable/inter@6.0.1':
+    resolution: {integrity: sha512-VFakf7imBMTVCdtuReS2pq/Bg7oD+aN6iEl50LgA9Xtw8+IiI94JDRfTNhzbtSrOB5a30GddSB0xLOxqvaa8Hw==}
+
   '@fontsource-variable/noto-sans-sc@6.0.1':
     resolution: {integrity: sha512-r0MRzKz3oF4+Owc1/Pc5mI6H/gMBL/TW8qWmdqhiSPuXmS1F+t4lAz5VpuXD9y/F7BOvqAglnDIK8JY+KOrJlA==}
-
-  '@fontsource-variable/source-code-pro@6.0.2':
-    resolution: {integrity: sha512-tuFBAbJzj+Iu83Db7Fd3+tOnbrqjzNn6lBq0CFcIE5npeHTJF9Vw/7yp/CmMKsgAgfJjDh4rWvTRmM/hWHxsXQ==}
-
-  '@fontsource-variable/source-sans-3@6.0.1':
-    resolution: {integrity: sha512-5bfe9YT3MvsDi9LvHMcdn3PtMjNrGPrV89g8k0+H39kuEr8n6hRVCd+LI21mY0FiVUKiSyBIOOWQolWzGbA22Q==}
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -2071,11 +2071,11 @@ snapshots:
   '@esbuild/win32-x64@0.21.5':
     optional: true
 
+  '@fontsource-variable/cascadia-code@6.0.1': {}
+
+  '@fontsource-variable/inter@6.0.1': {}
+
   '@fontsource-variable/noto-sans-sc@6.0.1': {}
-
-  '@fontsource-variable/source-code-pro@6.0.2': {}
-
-  '@fontsource-variable/source-sans-3@6.0.1': {}
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
