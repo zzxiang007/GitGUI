@@ -142,7 +142,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.cm-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .cm-btn.ghost {

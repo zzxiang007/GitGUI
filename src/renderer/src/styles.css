@@ -26,6 +26,9 @@
   --red-tint: rgba(215, 0, 21, 0.08);
   --amber: #b25000;
   --amber-tint: rgba(178, 80, 0, 0.12);
+  /* 交互节奏：短促、可预期、只用 transform / opacity */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.3, 1);
   /* 界面：Inter + Noto Sans SC；代码：Cascadia Code（均随包内置） */
   --font: "Inter Variable", "Noto Sans SC Variable", sans-serif;
   --mono: "Cascadia Code Variable", "Noto Sans SC Variable", monospace;
@@ -178,6 +181,26 @@ textarea::placeholder {
   }
 }
 
+@keyframes viewIn {
+  from {
+    opacity: 0.72;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes syncSlide {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
 .spinner {
   width: 14px;
   height: 14px;
@@ -186,6 +209,12 @@ textarea::placeholder {
   border: 1.5px solid rgba(0, 0, 0, 0.12);
   border-top-color: var(--blue);
   animation: spin 0.7s linear infinite;
+}
+
+.spinner.sm {
+  width: 11px;
+  height: 11px;
+  border-width: 1.4px;
 }
 
 /* ---------- app shell ---------- */
@@ -354,11 +383,14 @@ textarea::placeholder {
   height: 26px;
   padding: 0 10px;
   border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
 }
 
 .sync-btn:not(:disabled):hover {
@@ -368,10 +400,39 @@ textarea::placeholder {
 
 .sync-btn:not(:disabled):active {
   background: var(--soft-2);
+  transform: scale(0.96);
 }
 
 .sync-btn:disabled {
   color: var(--ink-4);
+}
+
+.sync-btn.running:disabled {
+  color: var(--blue);
+}
+
+.sync-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.sync-progress::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 25%;
+  min-width: 120px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--blue), transparent);
+  animation: syncSlide 1.05s var(--ease-out) infinite;
 }
 
 .sync-btn.active {
@@ -542,6 +603,10 @@ textarea::placeholder {
   background: #fff;
 }
 
+.main.view-enter {
+  animation: viewIn 0.16s var(--ease-out);
+}
+
 /* ---------- shared controls ---------- */
 
 .icon-btn {
@@ -555,14 +620,22 @@ textarea::placeholder {
   transition: background 0.12s ease, transform 0.1s ease, color 0.12s ease;
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--soft);
   color: var(--ink);
 }
 
-.icon-btn:active {
+.icon-btn:active:not(:disabled) {
   background: var(--soft-2);
   transform: scale(0.94);
+}
+
+.icon-btn:disabled {
+  opacity: 0.38;
+}
+
+.icon-btn.is-syncing {
+  color: var(--blue);
 }
 
 .icon-btn.sm {
@@ -588,7 +661,7 @@ textarea::placeholder {
   display: inline-grid;
   place-items: center;
   color: var(--ink-3);
-  transition: color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+  transition: color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease, transform 0.1s ease;
 }
 
 .seg button:hover {
@@ -597,6 +670,7 @@ textarea::placeholder {
 
 .seg button:active {
   background: rgba(0, 0, 0, 0.05);
+  transform: scale(0.93);
 }
 
 .seg button.on {
@@ -621,7 +695,7 @@ textarea::placeholder {
   display: inline-grid;
   place-items: center;
   color: var(--ink-3);
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
 }
 
 .dn-btn:hover:not(:disabled) {
@@ -631,6 +705,7 @@ textarea::placeholder {
 
 .dn-btn:active:not(:disabled) {
   background: var(--soft-2);
+  transform: scale(0.93);
 }
 
 .dn-btn:disabled {
@@ -658,7 +733,11 @@ textarea::placeholder {
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background 0.12s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.12s ease, transform 0.1s ease;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -667,11 +746,22 @@ textarea::placeholder {
 
 .btn-primary:active:not(:disabled) {
   background: var(--blue-press);
+  transform: scale(0.97);
 }
 
 .btn-primary:disabled {
   background: rgba(0, 0, 0, 0.06);
   color: #a1a1a6;
+}
+
+.btn-primary .spinner {
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+}
+
+.btn-primary:disabled .spinner {
+  border-color: rgba(0, 0, 0, 0.12);
+  border-top-color: var(--ink-3);
 }
 
 .btn-ghost {
@@ -684,7 +774,7 @@ textarea::placeholder {
   font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
 }
 
 .btn-ghost:hover:not(:disabled) {
@@ -694,6 +784,7 @@ textarea::placeholder {
 
 .btn-ghost:active:not(:disabled) {
   background: #ededf0;
+  transform: scale(0.97);
 }
 
 .btn-ghost:disabled {
@@ -739,7 +830,7 @@ textarea::placeholder {
   padding: 5px;
   z-index: 60;
   transform-origin: top left;
-  animation: popIn 0.12s ease-out;
+  animation: popIn 0.14s var(--ease-out);
 }
 
 .menu-item {
@@ -757,18 +848,29 @@ textarea::placeholder {
   transition: background 0.08s ease, color 0.08s ease;
 }
 
-.menu-item:hover {
+.menu-item:hover:not(:disabled) {
   background: rgba(0, 0, 0, 0.05);
   color: var(--ink);
 }
 
-.menu-item:hover svg {
+.menu-item:hover:not(:disabled) svg {
   color: var(--ink-2);
 }
 
-.menu-item:active {
+.menu-item:active:not(:disabled) {
   background: rgba(0, 0, 0, 0.085);
   color: var(--ink);
+}
+
+.menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.menu-item .spinner {
+  margin: 0 2px;
+  border-color: rgba(0, 0, 0, 0.1);
+  border-top-color: var(--blue);
 }
 
 .menu-item.danger {
@@ -870,7 +972,7 @@ textarea::placeholder {
   gap: 8px;
   background: rgba(38, 38, 42, 0.94);
   color: #fff;
-  padding: 8px 14px 8px 10px;
+  padding: 8px 8px 8px 10px;
   border-radius: 9px;
   font-size: 13px;
   font-weight: 500;
@@ -878,7 +980,42 @@ textarea::placeholder {
   z-index: 200;
   max-width: min(560px, 70vw);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
-  animation: toastIn 0.14s ease-out;
+  backdrop-filter: blur(10px);
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.16s var(--ease-out), transform 0.16s var(--ease-out);
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px) scale(0.98);
+}
+
+.toast-close {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.72);
+  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
+}
+
+.toast-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.toast-close:active {
+  transform: scale(0.9);
+}
+
+.toast-close:focus-visible {
+  outline-color: #fff;
 }
 
 .toast-ico {
@@ -918,6 +1055,10 @@ textarea::placeholder {
 }
 
 .toast.expanded .toast-ico {
+  margin-top: 2px;
+}
+
+.toast.expanded .toast-close {
   margin-top: 2px;
 }
 

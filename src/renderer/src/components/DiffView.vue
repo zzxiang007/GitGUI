@@ -613,10 +613,28 @@ defineExpose({ nextChange, prevChange })
   left: 0;
   top: 0;
   bottom: 0;
-  width: 2px;
+  width: 3px;
   z-index: 1;
   background: var(--blue);
   pointer-events: none;
+  transform-origin: center top;
+  animation: chgBar 0.22s var(--ease-out);
+}
+
+.dline.chg-cur,
+.split-row.chg-cur {
+  box-shadow: inset 0 0 0 999px rgba(var(--blue-rgb), 0.026);
+}
+
+@keyframes chgBar {
+  from {
+    transform: scaleY(0.4);
+    opacity: 0.5;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 .hunk-head {

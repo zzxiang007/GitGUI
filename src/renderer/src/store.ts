@@ -6,7 +6,6 @@ import type {
   CommitSummary,
   ConfirmRequest,
   ConfirmResult,
-  ConflictChoice,
   ConflictPayload,
   DiffResult,
   FileEntry,
@@ -87,6 +86,7 @@ export const state = reactive({
   commitType: 'feat',
   commitTypeMenu: false,
   busy: false,
+  syncAction: '' as '' | 'fetch' | 'pull' | 'push',
   stats: null as StatsData | null,
   statsOpen: false,
   statsLoading: false,
@@ -146,22 +146,62 @@ export function answerConfirm(key: string | null, value?: string): void {
 }
 
 let toastTimer: number | undefined
+let toastLeft = 0
+let toastSince = 0
+let toastPinned = false
+let toastHovered = false
+
+function armToast(ms: number): void {
+  if (toastTimer) window.clearTimeout(toastTimer)
+  toastLeft = ms
+  toastSince = Date.now()
+  toastTimer = window.setTimeout(() => {
+    toastTimer = undefined
+    state.toast = null
+  }, ms)
+}
+
+function holdToast(): void {
+  if (!toastTimer) return
+  window.clearTimeout(toastTimer)
+  toastTimer = undefined
+  toastLeft = Math.max(0, toastLeft - (Date.now() - toastSince))
+}
+
+function releaseToast(): void {
+  if (!state.toast || toastPinned || toastHovered || toastTimer) return
+  if (toastLeft <= 0) state.toast = null
+  else armToast(toastLeft)
+}
 
 export function toast(msg: string, err = false): void {
   const friendly = err ? translateError(msg) : msg
   state.toast = { msg: friendly, err, raw: err && friendly !== msg ? msg : undefined }
-  if (toastTimer) window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(
-    () => {
-      state.toast = null
-    },
-    err ? 8000 : 2200
-  )
+  toastPinned = false
+  toastHovered = false
+  armToast(err ? 8000 : 2400)
 }
 
 /** 展开错误原文时保持提示不自动消失 */
 export function pinToast(): void {
+  toastPinned = true
+  holdToast()
+}
+
+export function pauseToast(): void {
+  toastHovered = true
+  holdToast()
+}
+
+export function resumeToast(): void {
+  toastHovered = false
+  releaseToast()
+}
+
+export function dismissToast(): void {
   if (toastTimer) window.clearTimeout(toastTimer)
+  toastTimer = undefined
+  state.toast = null
 }
 
 export function errText(e: unknown): string {
@@ -1630,17 +1670,6 @@ export function moveDetailFile(delta: number): void {
   }
 }
 
-export function moveCommit(delta: number): void {
-  const list = visibleCommits.value
-  if (!list.length) return
-  const i = list.findIndex((c) => c.hash === state.selectedCommit)
-  const j = i < 0 ? 0 : Math.min(list.length - 1, Math.max(0, i + delta))
-  const c = list[j]
-  if (c.hash !== state.selectedCommit) void selectCommit(c.hash)
-  const next = list[j + (delta >= 0 ? 1 : -1)]
-  if (next) prefetchCommit(next.hash)
-}
-
 let statsLoadedKey = ''
 let statsPrefetch: { key: string; data: StatsData } | null = null
 let statsInflight: { key: string; promise: Promise<StatsData> } | null = null
@@ -2082,6 +2111,7 @@ export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
   }
   const publishing = kind === 'push' && !state.status.upstream && !state.status.unborn
   state.busy = true
+  state.syncAction = kind
   try {
     const res = kind === 'fetch' ? await window.api.fetch() : await window.api.push()
     if (!res.ok) {
@@ -2098,6 +2128,7 @@ export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
     toast(errText(e), true)
   } finally {
     state.busy = false
+    state.syncAction = ''
   }
 }
 
@@ -2114,6 +2145,7 @@ async function afterPullDone(msg: string, warning?: string): Promise<void> {
 async function doPull(): Promise<void> {
   if (state.busy || !state.status) return
   state.busy = true
+  state.syncAction = 'pull'
   try {
     const res = await window.api.pull()
     if (res.needsResolve) {
@@ -2129,6 +2161,7 @@ async function doPull(): Promise<void> {
     toast(errText(e), true)
   } finally {
     state.busy = false
+    state.syncAction = ''
   }
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { state, closeStatsModal } from '../store'
+import { state, closeStatsModal, loadStats } from '../store'
 import { avatarInitial, avatarStyle } from '../avatar'
 import Icon from './Icon.vue'
 import type { HeatDay } from '@shared/types'
@@ -67,6 +67,7 @@ function signed(n: number): string {
       <div v-else-if="state.statsError" class="st-state">
         <span class="st-orb warn"><Icon name="x" :size="18" :stroke="1.8" /></span>
         <span class="st-state-title">{{ state.statsError }}</span>
+        <button class="btn-ghost st-retry" type="button" @click="loadStats()">重新统计</button>
       </div>
 
       <div v-else-if="!state.stats || !state.stats.overview.commits" class="st-state">
@@ -131,10 +132,12 @@ function signed(n: number): string {
             <span class="st-sec-sub">{{ state.stats.overview.contributors }} 人</span>
           </div>
           <div class="st-contrib-list">
-            <div v-for="c in topContributors" :key="c.name" class="st-contrib-row">
+            <div v-for="(c, i) in topContributors" :key="c.name" class="st-contrib-row">
               <span class="st-avatar" :style="avatarStyle(c.name)">{{ avatarInitial(c.name) }}</span>
               <span class="st-c-name">{{ c.name }}</span>
-              <span class="st-c-bar"><i :style="{ width: contribWidth(c.commits) }"></i></span>
+              <span class="st-c-bar">
+                <i :style="{ width: contribWidth(c.commits), animationDelay: 90 + i * 40 + 'ms' }"></i>
+              </span>
               <span class="st-c-count">{{ c.commits }} 次</span>
             </div>
             <div v-if="restContributors" class="st-more">另有 {{ restContributors }} 位贡献者</div>
@@ -206,6 +209,38 @@ function signed(n: number): string {
   flex-direction: column;
   gap: 22px;
   overflow-y: auto;
+}
+
+@keyframes statIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes barGrow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.st-body > * {
+  animation: statIn 0.28s var(--ease-out) both;
+}
+
+.st-body > *:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.st-body > *:nth-child(3) {
+  animation-delay: 80ms;
 }
 
 .st-summary {
@@ -323,6 +358,13 @@ function signed(n: number): string {
   aspect-ratio: 1 / 1;
   border-radius: 2.5px;
   background: #eef0f3;
+  transition: transform 0.1s ease;
+}
+
+.heat-cell:not(.future):hover {
+  transform: scale(1.35);
+  position: relative;
+  z-index: 1;
 }
 
 .heat-cell.future {
@@ -401,6 +443,8 @@ function signed(n: number): string {
   height: 100%;
   border-radius: 999px;
   background: rgba(var(--blue-rgb), 0.5);
+  transform-origin: left center;
+  animation: barGrow 0.42s var(--ease-out) both;
 }
 
 .st-c-count {
@@ -456,5 +500,11 @@ function signed(n: number): string {
 .st-orb.warn {
   background: transparent;
   color: var(--red);
+}
+
+.st-retry {
+  margin-top: 6px;
+  height: 26px;
+  font-size: 12px;
 }
 </style>

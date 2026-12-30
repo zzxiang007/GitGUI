@@ -400,7 +400,14 @@ async function openInEditor(): Promise<void> {
           <pre v-if="state.precommitExpanded && checkDetailText && !state.busy" class="pf-output">{{ checkDetailText }}</pre>
         </div>
         <div class="commit-actions">
-          <button class="btn-primary" :disabled="!canCommit" :title="commitBlockReason || undefined" @click="doCommit">
+          <button
+            class="btn-primary"
+            :disabled="!canCommit"
+            :aria-busy="!!state.commitPhase"
+            :title="commitBlockReason || undefined"
+            @click="doCommit"
+          >
+            <span v-if="state.commitPhase" class="spinner sm"></span>
             {{ commitBtnLabel }}
           </button>
         </div>

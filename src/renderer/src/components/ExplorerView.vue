@@ -809,7 +809,10 @@ onBeforeUnmount(() => {
           />
         </template>
         <div v-else class="ex-empty">
-          <template v-if="historyLoading">加载中</template>
+          <template v-if="historyLoading">
+            <span class="spinner"></span>
+            <span class="ex-empty-title">正在加载提交记录</span>
+          </template>
           <template v-else-if="commitsError">{{ commitsError }}</template>
           <template v-else-if="!commits.length">该文件还没有提交记录</template>
           <template v-else>
@@ -819,7 +822,10 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <div v-else class="ex-empty">
-        <template v-if="filesLoading">加载中</template>
+        <template v-if="filesLoading">
+          <span class="spinner"></span>
+          <span class="ex-empty-title">正在加载文件列表</span>
+        </template>
         <template v-else>
           <span class="ex-empty-ico"><Icon name="file" :size="18" :stroke="1.8" /></span>
           <span class="ex-empty-title">选择一个文件查看历史</span>

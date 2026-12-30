@@ -41,6 +41,36 @@ function toggleToastRaw(): void {
   if (toastExpanded.value) s.pinToast()
 }
 
+function pauseToast(): void {
+  s.pauseToast()
+}
+
+function resumeToast(): void {
+  s.resumeToast()
+}
+
+/** 切页时给内容区一个短促的淡入，让视图切换有明确的落点 */
+const mainEnter = ref(false)
+let viewEnterTimer: number | undefined
+watch(
+  () => state.view,
+  () => {
+    if (viewEnterTimer !== undefined) window.clearTimeout(viewEnterTimer)
+    mainEnter.value = false
+    requestAnimationFrame(() => {
+      mainEnter.value = true
+      viewEnterTimer = window.setTimeout(() => {
+        mainEnter.value = false
+        viewEnterTimer = undefined
+      }, 180)
+    })
+  }
+)
+
+const pulling = computed(() => state.syncAction === 'pull')
+const pushing = computed(() => state.syncAction === 'push')
+const fetching = computed(() => state.syncAction === 'fetch')
+
 function onWinBlur(): void {
   windowFocused.value = false
 }
@@ -282,6 +312,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   s.stopAutoFetch()
+  if (viewEnterTimer !== undefined) window.clearTimeout(viewEnterTimer)
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('mousedown', onDocMouseDown)
   window.removeEventListener('focus', onWindowFocus)
@@ -376,27 +407,55 @@ onBeforeUnmount(() => {
         <div class="tb-right">
           <button
             class="sync-btn"
-            :class="{ active: state.status.behind > 0 }"
+            :class="{ active: state.status.behind > 0, running: pulling }"
             :disabled="state.status.behind === 0 || state.busy"
+            :title="pulling ? '正在拉取远程更新' : state.status.behind > 0 ? `拉取 ${state.status.behind} 个提交` : '已是最新'"
             @click="s.doSync('pull')"
           >
-            拉取<template v-if="state.status.behind > 0"> ↓{{ state.status.behind }}</template>
+            <span v-if="pulling" class="spinner sm"></span>
+            <template v-if="pulling">拉取中</template>
+            <template v-else>拉取<template v-if="state.status.behind > 0"> ↓{{ state.status.behind }}</template></template>
           </button>
           <button
             class="sync-btn"
-            :class="{ active: publish || state.status.ahead > 0 }"
+            :class="{ active: publish || state.status.ahead > 0, running: pushing }"
             :disabled="!canPush || state.busy"
-            :title="state.status.behind > 0 ? '远端有新提交，请先拉取' : ''"
+            :title="
+              pushing
+                ? publish
+                  ? '正在发布分支'
+                  : '正在推送提交'
+                : state.status.behind > 0
+                  ? '远端有新提交，请先拉取'
+                  : publish
+                    ? '将当前分支发布到远程'
+                    : state.status.ahead > 0
+                      ? `推送 ${state.status.ahead} 个提交`
+                      : '没有待推送的提交'
+            "
             @click="s.doSync('push')"
           >
-            {{ publish ? '发布分支' : '推送' }}<template v-if="state.status.ahead > 0"> ↑{{ state.status.ahead }}</template>
+            <span v-if="pushing" class="spinner sm"></span>
+            <template v-if="pushing">{{ publish ? '发布中' : '推送中' }}</template>
+            <template v-else>{{ publish ? '发布分支' : '推送' }}<template v-if="state.status.ahead > 0"> ↑{{ state.status.ahead }}</template></template>
           </button>
           <div class="pop-anchor">
-            <button class="icon-btn" data-pop title="更多" @click="toggleMoreMenu">
-              <Icon name="more" :size="16" :stroke="3" />
+            <button
+              class="icon-btn"
+              :class="{ 'is-syncing': fetching }"
+              data-pop
+              :title="fetching ? '正在抓取远程更新' : '更多'"
+              @click="toggleMoreMenu"
+            >
+              <span v-if="fetching" class="spinner sm"></span>
+              <Icon v-else name="more" :size="16" :stroke="3" />
             </button>
             <div v-if="state.moreMenu" class="popover more-pop">
-              <button class="menu-item" @click="doFetch"><Icon name="refresh" :size="15" />抓取</button>
+              <button class="menu-item" :disabled="state.busy" @click="doFetch">
+                <span v-if="fetching" class="spinner sm"></span>
+                <Icon v-else name="refresh" :size="15" />
+                {{ fetching ? '正在抓取' : '抓取' }}
+              </button>
               <button class="menu-item" @click="openStatsFromMenu"><Icon name="trend" :size="15" />仓库统计</button>
               <button class="menu-item" @click="revealRepo"><Icon name="folder" :size="15" />在资源管理器中打开</button>
               <div class="menu-sep"></div>
@@ -420,11 +479,12 @@ onBeforeUnmount(() => {
             <button class="cap close" title="关闭" aria-label="关闭" @click="winClose"><Icon name="win-close" :size="12" :stroke="1.9" /></button>
           </div>
         </div>
+        <div v-if="state.syncAction" class="sync-progress" aria-hidden="true"></div>
       </header>
 
       <div v-if="anyMenuOpen" class="menu-backdrop" @mousedown="closeMenus" @contextmenu.prevent="closeMenus"></div>
 
-      <main class="main">
+      <main class="main" :class="{ 'view-enter': mainEnter }">
         <WorkspaceView v-show="state.view === 'changes'" />
         <HistoryView v-show="state.view === 'history'" />
         <ExplorerView v-show="state.view === 'explorer'" />
@@ -482,27 +542,36 @@ onBeforeUnmount(() => {
       <button class="menu-item" @click="revealFileCtx">在资源管理器中显示</button>
     </div>
 
-    <div
-      v-if="state.toast"
-      class="toast"
-      :class="{ err: state.toast.err, expanded: toastExpanded }"
-      role="status"
-    >
-      <span class="toast-ico">
-        <Icon :name="state.toast.err ? 'x' : 'check'" :size="11" :stroke="2.6" />
-      </span>
-      <div class="toast-main">
-        <span class="toast-msg">{{ state.toast.msg }}</span>
-        <pre v-if="toastExpanded && state.toast.raw" class="toast-raw">{{ state.toast.raw }}</pre>
-      </div>
-      <button
-        v-if="state.toast.raw"
-        class="toast-more"
-        :title="toastExpanded ? '收起原始报错' : '查看原始报错（展开后不自动消失）'"
-        @click="toggleToastRaw"
+    <Transition name="toast">
+      <div
+        v-if="state.toast"
+        class="toast"
+        :class="{ err: state.toast.err, expanded: toastExpanded }"
+        :role="state.toast.err ? 'alert' : 'status'"
+        @mouseenter="pauseToast"
+        @mouseleave="resumeToast"
+        @focusin="pauseToast"
+        @focusout="resumeToast"
       >
-        {{ toastExpanded ? '收起' : '原文' }}
-      </button>
-    </div>
+        <span class="toast-ico">
+          <Icon :name="state.toast.err ? 'x' : 'check'" :size="11" :stroke="2.6" />
+        </span>
+        <div class="toast-main">
+          <span class="toast-msg">{{ state.toast.msg }}</span>
+          <pre v-if="toastExpanded && state.toast.raw" class="toast-raw">{{ state.toast.raw }}</pre>
+        </div>
+        <button
+          v-if="state.toast.raw"
+          class="toast-more"
+          :title="toastExpanded ? '收起原始报错' : '查看原始报错（展开后不自动消失）'"
+          @click="toggleToastRaw"
+        >
+          {{ toastExpanded ? '收起' : '原文' }}
+        </button>
+        <button class="toast-close" type="button" title="关闭提示" aria-label="关闭提示" @click="s.dismissToast()">
+          <Icon name="x" :size="11" :stroke="2.2" />
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>

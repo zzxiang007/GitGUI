@@ -7,6 +7,7 @@ import { smartMergeBlock } from '@shared/smartMerge'
 import Icon from './Icon.vue'
 
 const curIdx = ref(0)
+const curBlockIdx = ref(0)
 const choices = ref<Record<string, (ConflictChoice | null)[]>>({})
 /** 自动选中的原因；用户手动改选后清空 */
 const autoPicked = ref<Record<string, (string | null)[]>>({})
@@ -51,12 +52,14 @@ watch(
     editMode.value = {}
     editText.value = {}
     curIdx.value = 0
+    curBlockIdx.value = 0
     hint.value = ''
   },
   { immediate: true }
 )
 
 watch(curIdx, () => {
+  curBlockIdx.value = 0
   void nextTick(() => {
     if (scrollEl.value) scrollEl.value.scrollTop = 0
   })
@@ -75,6 +78,9 @@ function fileDone(f: ConflictFile): boolean {
 
 const pickedCount = computed(() => files.value.reduce((n, f) => n + filePicked(f), 0))
 const allPicked = computed(() => totalBlocks.value > 0 && pickedCount.value === totalBlocks.value)
+const pickedScale = computed(() =>
+  totalBlocks.value > 0 ? Math.min(1, Math.max(0, pickedCount.value / totalBlocks.value)) : 0
+)
 
 const op = computed(() => payload.value?.op ?? (payload.value?.phase === 'stash' ? 'pull' : 'merge'))
 
@@ -176,6 +182,7 @@ function choose(f: ConflictFile, bi: number, c: ConflictChoice): void {
   const arr = choices.value[f.path]
   if (!arr) return
   arr[bi] = c
+  curBlockIdx.value = bi
   if (autoPicked.value[f.path]) autoPicked.value[f.path][bi] = null
   hint.value = ''
 }
@@ -241,6 +248,33 @@ function fill(kind: 'local' | 'remote'): void {
   hint.value = ''
 }
 
+function flashBlock(fi: number, bi: number): void {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  focusKey.value = `${fi}-${bi}`
+  if (focusTimer !== undefined) window.clearTimeout(focusTimer)
+  focusTimer = window.setTimeout(() => {
+    focusKey.value = ''
+    focusTimer = undefined
+  }, 1400)
+  void nextTick(() => {
+    const el = scrollEl.value?.querySelector(`[data-block="${fi}-${bi}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+  })
+}
+
+function goToBlock(fi: number, bi: number): void {
+  if (fi !== curIdx.value) {
+    curIdx.value = fi
+    void nextTick(() => {
+      curBlockIdx.value = bi
+      flashBlock(fi, bi)
+    })
+    return
+  }
+  curBlockIdx.value = bi
+  flashBlock(fi, bi)
+}
+
 function jumpNextUnresolved(): void {
   const total = files.value.length
   if (!total) return
@@ -253,19 +287,27 @@ function jumpNextUnresolved(): void {
     const arr = choices.value[f.path] ?? []
     const bi = arr.findIndex((c) => !c)
     if (bi < 0) continue
-    curIdx.value = fi
-    focusKey.value = `${fi}-${bi}`
-    if (focusTimer !== undefined) window.clearTimeout(focusTimer)
-    focusTimer = window.setTimeout(() => {
-      focusKey.value = ''
-      focusTimer = undefined
-    }, 1400)
-    void nextTick(() => {
-      const el = scrollEl.value?.querySelector(`[data-block="${fi}-${bi}"]`)
-      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    })
+    goToBlock(fi, bi)
     return
   }
+}
+
+/** 在当前文件与所有冲突块之间循环跳转 */
+function jumpBlock(dir: -1 | 1): void {
+  const f = cur.value
+  if (!f || editMode.value[f.path]) return
+  const flat: { fi: number; bi: number }[] = []
+  files.value.forEach((file, fi) => file.blocks.forEach((_, bi) => flat.push({ fi, bi })))
+  if (!flat.length) return
+  const hit = flat.findIndex((x) => x.fi === curIdx.value && x.bi === curBlockIdx.value)
+  const idx = hit >= 0 ? hit : flat.findIndex((x) => x.fi === curIdx.value)
+  const next = idx < 0 ? (dir > 0 ? 0 : flat.length - 1) : (idx + dir + flat.length) % flat.length
+  goToBlock(flat[next].fi, flat[next].bi)
+}
+
+function setFile(i: number): void {
+  if (i === curIdx.value) return
+  curIdx.value = i
 }
 
 function joinUnion(a: string, b: string): string {
@@ -338,6 +380,13 @@ function cancel(): void {
 }
 
 function onKey(e: KeyboardEvent): void {
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const t = e.target as HTMLElement | null
+    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return
+    e.preventDefault()
+    jumpBlock(e.key === 'ArrowDown' ? 1 : -1)
+    return
+  }
   if (e.key === 'Escape') {
     e.preventDefault()
     cancel()
@@ -360,15 +409,18 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="payload" class="overlay">
-    <div class="dialog cf-dialog">
+    <div class="dialog cf-dialog" role="dialog" aria-modal="true" :aria-label="title">
       <div class="dialog-head cf-head">
         <div class="cf-head-text">
           <div class="dialog-title">{{ title }}</div>
           <div class="cf-sub">{{ subtitle }}</div>
         </div>
-        <button class="icon-btn" title="取消并还原" :disabled="state.conflictBusy" @click="cancel">
+        <button class="icon-btn" title="取消并还原" aria-label="取消并还原" :disabled="state.conflictBusy" @click="cancel">
           <Icon name="x" :size="15" />
         </button>
+        <div class="cf-rail" aria-hidden="true">
+          <i :class="{ ok: allPicked }" :style="{ transform: `scaleX(${pickedScale})` }"></i>
+        </div>
       </div>
       <div class="cf-body">
         <aside class="cf-files">
@@ -378,7 +430,8 @@ onBeforeUnmount(() => {
             class="cf-file"
             :class="{ on: i === curIdx, done: fileDone(f) }"
             :title="f.path"
-            @click="curIdx = i"
+            :aria-current="i === curIdx ? 'true' : undefined"
+            @click="setFile(i)"
           >
             <span class="cf-file-text">
               <span class="cf-file-name">{{ splitPath(f.path).name }}</span>
@@ -396,6 +449,27 @@ onBeforeUnmount(() => {
             <span class="cf-path" :title="cur.path">{{ cur.path }}</span>
             <span class="cf-kind">{{ kindLabel(cur) }}</span>
             <span v-if="editMode[cur.path] && canManualEdit(cur)" class="cf-manual">手动编辑结果</span>
+            <span v-if="!editMode[cur.path] && cur.blocks.length" class="cf-step">
+              <button
+                class="dn-btn"
+                title="上一处冲突（Alt+↑）"
+                aria-label="上一处冲突"
+                :disabled="state.conflictBusy"
+                @click="jumpBlock(-1)"
+              >
+                <Icon name="chevron-up" :size="11" :stroke="2.2" />
+              </button>
+              <span class="cf-step-pos">{{ curBlockIdx + 1 }} / {{ cur.blocks.length }}</span>
+              <button
+                class="dn-btn"
+                title="下一处冲突（Alt+↓）"
+                aria-label="下一处冲突"
+                :disabled="state.conflictBusy"
+                @click="jumpBlock(1)"
+              >
+                <Icon name="chevron-down" :size="11" :stroke="2.2" />
+              </button>
+            </span>
             <span class="cf-spacer"></span>
             <template v-if="!editMode[cur.path] && cur.blocks.length">
               <button class="cf-link sm" :disabled="state.conflictBusy" @click="fillFile(cur, 'local')">本文件全用本地</button>
@@ -432,8 +506,13 @@ onBeforeUnmount(() => {
               v-for="(b, bi) in cur.blocks"
               :key="cur.path + '#' + bi"
               class="cf-block"
-              :class="{ picked: !!choiceOf(cur, bi), focus: focusKey === curIdx + '-' + bi }"
+              :class="{
+                picked: !!choiceOf(cur, bi),
+                cur: curBlockIdx === bi && !(focusKey === curIdx + '-' + bi),
+                focus: focusKey === curIdx + '-' + bi
+              }"
               :data-block="curIdx + '-' + bi"
+              @mousedown="curBlockIdx = bi"
             >
               <div class="cf-block-head">
                 <span class="cf-block-title">{{ blockTitle(cur, bi) }}</span>
@@ -540,6 +619,7 @@ onBeforeUnmount(() => {
         <button class="cf-link" :disabled="state.conflictBusy" @click="fill('remote')">全部用远端</button>
         <button class="btn-ghost" :disabled="state.conflictBusy" @click="cancel">取消并还原</button>
         <button class="btn-primary" :disabled="!allPicked || state.conflictBusy" @click="finish">
+          <span v-if="state.conflictBusy" class="spinner sm"></span>
           {{ primaryText }}
         </button>
       </div>
@@ -561,6 +641,30 @@ onBeforeUnmount(() => {
   flex: none;
   padding: 0 8px 0 18px;
   align-items: center;
+  position: relative;
+}
+
+.cf-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.045);
+  pointer-events: none;
+}
+
+.cf-rail i {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  transform-origin: left center;
+  transition: transform 0.24s var(--ease-out), background 0.18s ease;
+}
+
+.cf-rail i.ok {
+  background: var(--green);
 }
 
 .cf-head-text {
@@ -604,6 +708,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   text-align: left;
+  transition: background 0.12s ease;
 }
 
 .cf-file:hover {
@@ -612,6 +717,10 @@ onBeforeUnmount(() => {
 
 .cf-file.on {
   background: rgba(var(--blue-rgb), 0.11);
+}
+
+.cf-file:active {
+  background: rgba(var(--blue-rgb), 0.16);
 }
 
 .cf-file-text {
@@ -711,6 +820,31 @@ onBeforeUnmount(() => {
   color: var(--blue);
 }
 
+.cf-step {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.045);
+}
+
+.cf-step .dn-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.cf-step-pos {
+  min-width: 34px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .cf-toggle {
   flex: none;
   height: 25px;
@@ -722,7 +856,11 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
-  transition: background 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, border-color 0.1s ease, transform 0.1s ease;
+}
+
+.cf-toggle:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .cf-toggle:hover:not(:disabled) {
@@ -807,6 +945,11 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(0, 0, 0, 0.07);
   border-radius: 8px;
   background: #fff;
+  transition: border-color 0.14s ease;
+}
+
+.cf-block.cur:not(.picked):not(.focus) {
+  border-color: rgba(0, 0, 0, 0.16);
 }
 
 .cf-block.picked {
@@ -1080,6 +1223,11 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: var(--blue);
   white-space: nowrap;
+  transition: background 0.1s ease;
+}
+
+.cf-link:active:not(:disabled) {
+  background: rgba(var(--blue-rgb), 0.16);
 }
 
 .cf-link.sm {

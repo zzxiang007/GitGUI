@@ -735,7 +735,8 @@ watch(
       </template>
       <div v-else class="cd-empty">
         <template v-if="state.detailLoading">
-          <span class="cd-empty-title">加载中</span>
+          <span class="spinner"></span>
+          <span class="cd-empty-title">正在加载提交详情</span>
         </template>
         <template v-else>
           <span class="cd-empty-ico"><Icon name="commit" :size="20" :stroke="1.8" /></span>
