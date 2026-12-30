@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <title>GitGUI</title>
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('gitgui.theme') === 'dark' ? 'dark' : 'light'
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

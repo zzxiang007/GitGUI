@@ -150,39 +150,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 }
 
 .cm-btn.ghost {
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  background: #fff;
+  border: 1px solid var(--line-input);
+  background: var(--surface);
   color: var(--ink);
 }
 
 .cm-btn.ghost:hover:not(:disabled) {
-  background: #f7f7f8;
-  border-color: rgba(0, 0, 0, 0.16);
+  background: var(--surface-2);
+  border-color: var(--line-bold);
 }
 
 .cm-btn.primary {
   border: none;
-  background: var(--blue);
-  color: #fff;
+  background: var(--blue-fill);
+  color: var(--on-accent);
 }
 
 .cm-btn.primary:hover:not(:disabled) {
-  background: var(--blue-hover);
+  background: var(--blue-fill-hover);
 }
 
 .cm-btn.primary:active:not(:disabled) {
-  background: var(--blue-press);
+  background: var(--blue-fill-press);
 }
 
 .cm-btn.danger {
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  background: #fff;
+  border: 1px solid var(--line-input);
+  background: var(--surface);
   color: var(--red);
 }
 
 .cm-btn.danger:hover:not(:disabled) {
   background: var(--red-tint);
-  border-color: rgba(215, 0, 21, 0.28);
+  border-color: rgba(var(--red-rgb), 0.35);
 }
 
 .cm-btn:disabled {

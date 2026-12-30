@@ -52,7 +52,7 @@ const highlighted = computed(() => highlightCode(shown.value.join('\n'), props.p
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--bg);
   overflow: hidden;
 }
 
@@ -94,7 +94,7 @@ const highlighted = computed(() => highlightCode(shown.value.join('\n'), props.p
   font-size: 11px;
   line-height: 22px;
   color: var(--ink-4);
-  background: #fff;
+  background: var(--bg);
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
@@ -126,7 +126,7 @@ const highlighted = computed(() => highlightCode(shown.value.join('\n'), props.p
 
 .fc-code :deep(.hljs-comment),
 .fc-code :deep(.hljs-quote) {
-  color: #63727e;
+  color: var(--hl-comment);
   font-style: italic;
 }
 
@@ -135,59 +135,59 @@ const highlighted = computed(() => highlightCode(shown.value.join('\n'), props.p
 .fc-code :deep(.hljs-subst),
 .fc-code :deep(.hljs-literal),
 .fc-code :deep(.hljs-doctag) {
-  color: #9b2393;
+  color: var(--hl-keyword);
 }
 
 .fc-code :deep(.hljs-string),
 .fc-code :deep(.hljs-regexp),
 .fc-code :deep(.hljs-template-tag),
 .fc-code :deep(.hljs-template-variable) {
-  color: #c0362c;
+  color: var(--hl-string);
 }
 
 .fc-code :deep(.hljs-number) {
-  color: #1c5fb0;
+  color: var(--hl-number);
 }
 
 .fc-code :deep(.hljs-title),
 .fc-code :deep(.hljs-built_in),
 .fc-code :deep(.hljs-type),
 .fc-code :deep(.hljs-class .hljs-title) {
-  color: #31649b;
+  color: var(--hl-title);
 }
 
 .fc-code :deep(.hljs-section) {
-  color: #1d1d1f;
+  color: var(--hl-section);
   font-weight: 600;
 }
 
 .fc-code :deep(.hljs-attr),
 .fc-code :deep(.hljs-attribute),
 .fc-code :deep(.hljs-property) {
-  color: #8a5a1c;
+  color: var(--hl-attr);
 }
 
 .fc-code :deep(.hljs-tag) {
-  color: #7a3e9d;
+  color: var(--hl-tag);
 }
 
 .fc-code :deep(.hljs-bullet),
 .fc-code :deep(.hljs-symbol) {
-  color: #86868b;
+  color: var(--hl-symbol);
 }
 
 .fc-code :deep(.hljs-code) {
-  color: #5c4a8a;
+  color: var(--hl-code);
 }
 
 .fc-code :deep(.hljs-link) {
-  color: #0066cc;
+  color: var(--hl-link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .fc-code :deep(.hljs-meta) {
-  color: #63727e;
+  color: var(--hl-meta);
 }
 
 .fc-code :deep(.hljs-strong) {
@@ -199,11 +199,11 @@ const highlighted = computed(() => highlightCode(shown.value.join('\n'), props.p
 }
 
 .fc-code :deep(.hljs-addition) {
-  color: #1d7a3c;
+  color: var(--hl-addition);
 }
 
 .fc-code :deep(.hljs-deletion) {
-  color: #b33a3a;
+  color: var(--hl-deletion);
 }
 
 .fc-code :deep(.hljs-variable),

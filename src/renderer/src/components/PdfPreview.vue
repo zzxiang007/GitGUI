@@ -187,7 +187,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--bg);
 }
 
 .pdf-bar {
@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 2px;
   border-bottom: 1px solid var(--line-soft);
-  background: #fff;
+  background: var(--bg);
   font-family: var(--font);
 }
 
@@ -218,12 +218,12 @@ onBeforeUnmount(() => {
 
 .pdf-btn:hover:not(:disabled),
 .pdf-zoom:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--hover);
   color: var(--ink);
 }
 
 .pdf-btn:active:not(:disabled) {
-  background: rgba(0, 0, 0, 0.09);
+  background: var(--hover-strong);
 }
 
 .pdf-btn:disabled,
@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
   width: 1px;
   height: 14px;
   margin: 0 6px;
-  background: var(--line-strong, rgba(0, 0, 0, 0.12));
+  background: var(--line-strong);
 }
 
 .pdf-zoom {

@@ -589,7 +589,7 @@ defineExpose({ nextChange, prevChange })
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0, "calt" 0;
   padding-bottom: 28px;
-  background: #fff;
+  background: var(--bg);
   tab-size: 2;
 }
 
@@ -623,7 +623,7 @@ defineExpose({ nextChange, prevChange })
 
 .dline.chg-cur,
 .split-row.chg-cur {
-  box-shadow: inset 0 0 0 999px rgba(var(--blue-rgb), 0.026);
+  box-shadow: inset 0 0 0 999px var(--diff-cur);
 }
 
 @keyframes chgBar {
@@ -640,7 +640,7 @@ defineExpose({ nextChange, prevChange })
 .hunk-head {
   width: 100%;
   box-sizing: border-box;
-  background: #f7f7f8;
+  background: var(--diff-hunk-bg);
   color: var(--ink-3);
   font-size: 12px;
   font-weight: 500;
@@ -648,7 +648,7 @@ defineExpose({ nextChange, prevChange })
   padding: 0 10px 0 14px;
   height: 28px;
   white-space: pre;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  border-bottom: 1px solid var(--line-soft);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -711,7 +711,7 @@ defineExpose({ nextChange, prevChange })
   padding-right: 9px;
   font-size: 12px;
   line-height: 23px;
-  color: #7c7c85;
+  color: var(--diff-no);
   user-select: none;
 }
 
@@ -737,29 +737,29 @@ defineExpose({ nextChange, prevChange })
 }
 
 .dline.add {
-  background: #ecf8f0;
+  background: var(--diff-add-bg);
 }
 
 .dline.add .code,
 .dline.add .sign {
-  color: #145c33;
+  color: var(--diff-add-ink);
 }
 
 .dline.add .no {
-  color: #4f7a63;
+  color: var(--diff-add-no);
 }
 
 .dline.del {
-  background: #fceeee;
+  background: var(--diff-del-bg);
 }
 
 .dline.del .code,
 .dline.del .sign {
-  color: #8f221b;
+  color: var(--diff-del-ink);
 }
 
 .dline.del .no {
-  color: #94625c;
+  color: var(--diff-del-no);
 }
 
 .diff-empty {
@@ -791,7 +791,7 @@ defineExpose({ nextChange, prevChange })
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--bg);
 }
 
 .bp-stage {
@@ -813,7 +813,7 @@ defineExpose({ nextChange, prevChange })
   object-fit: contain;
   border-radius: 3px;
   opacity: 0;
-  background: repeating-conic-gradient(#f2f2f4 0% 25%, #fff 0% 50%) 50% / 14px 14px;
+  background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 50% / 14px 14px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 12px 32px rgba(0, 0, 0, 0.08);
 }
 
@@ -838,7 +838,7 @@ defineExpose({ nextChange, prevChange })
   max-width: 100%;
   max-height: 100%;
   border-radius: 4px;
-  background: #000;
+  background: var(--video-bg);
 }
 
 .bp-audio {
@@ -879,7 +879,7 @@ defineExpose({ nextChange, prevChange })
 }
 
 .split-row .side.right {
-  border-left: 1px solid rgba(0, 0, 0, 0.07);
+  border-left: 1px solid var(--line);
 }
 
 .split-row .no {
@@ -889,7 +889,7 @@ defineExpose({ nextChange, prevChange })
   padding-right: 9px;
   font-size: 12px;
   line-height: 23px;
-  color: #7c7c85;
+  color: var(--diff-no);
   user-select: none;
 }
 
@@ -922,30 +922,30 @@ defineExpose({ nextChange, prevChange })
 }
 
 .side.add {
-  background: #ecf8f0;
+  background: var(--diff-add-bg);
 }
 
 .side.add .code {
-  color: #145c33;
+  color: var(--diff-add-ink);
 }
 
 .side.add .no {
-  color: #4f7a63;
+  color: var(--diff-add-no);
 }
 
 .side.del {
-  background: #fceeee;
+  background: var(--diff-del-bg);
 }
 
 .side.del .code {
-  color: #8f221b;
+  color: var(--diff-del-ink);
 }
 
 .side.del .no {
-  color: #94625c;
+  color: var(--diff-del-no);
 }
 
 .side.empty {
-  background: #fafafa;
+  background: var(--diff-empty-bg);
 }
 </style>

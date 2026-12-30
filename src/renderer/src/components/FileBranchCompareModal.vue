@@ -234,7 +234,7 @@ onMounted(async () => {
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--soft);
   font-family: var(--font);
   font-size: 12.5px;
   font-weight: 500;
@@ -244,11 +244,11 @@ onMounted(async () => {
 }
 
 .fbc-select:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--hover);
 }
 
 .fbc-select:focus {
-  background: #fff;
+  background: var(--field);
   border-color: var(--blue);
   box-shadow: 0 0 0 3px var(--blue-ring);
   outline: none;
@@ -310,7 +310,7 @@ onMounted(async () => {
   margin: 0 16px 10px;
   padding: 7px 10px;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.03);
+  background: var(--well);
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--ink-3);
@@ -326,7 +326,7 @@ onMounted(async () => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  border-top: 1px solid var(--line-soft);
 }
 
 .fbc-empty {
@@ -349,8 +349,8 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
-  background: #fff;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
 }
 
 .fbc-foot-hint {

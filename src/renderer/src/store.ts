@@ -80,6 +80,7 @@ export const state = reactive({
   repoMenu: false,
   moreMenu: false,
   diffMode: (localStorage.getItem('gitgui.diffMode') === 'split' ? 'split' : 'inline') as 'inline' | 'split',
+  theme: (localStorage.getItem('gitgui.theme') === 'dark' ? 'dark' : 'light') as 'light' | 'dark',
   commitTitle: '',
   commitScope: '',
   commitDesc: '',
@@ -118,6 +119,18 @@ export const state = reactive({
   precommitNotice: '',
   precommitResumePaths: [] as string[]
 })
+
+/** 将主题写入根节点，CSS 变量与原生控件配色随 data-theme 切换 */
+export function applyTheme(theme: 'light' | 'dark' = state.theme): void {
+  document.documentElement.dataset.theme = theme
+}
+
+/** 切换并持久化外观主题 */
+export function setTheme(theme: 'light' | 'dark'): void {
+  state.theme = theme
+  localStorage.setItem('gitgui.theme', theme)
+  applyTheme(theme)
+}
 
 let confirmResolve: ((r: ConfirmResult | null) => void) | null = null
 

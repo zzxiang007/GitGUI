@@ -494,8 +494,8 @@ async function openInEditor(): Promise<void> {
   gap: 9px;
   min-height: 40px;
   padding: 6px 14px;
-  background: #fdf5e7;
-  border-bottom: 1px solid rgba(178, 80, 0, 0.14);
+  background: var(--warm-bg);
+  border-bottom: 1px solid rgba(var(--amber-rgb), 0.16);
 }
 
 .pb-dot {
@@ -503,7 +503,7 @@ async function openInEditor(): Promise<void> {
   height: 7px;
   border-radius: 50%;
   background: var(--amber);
-  box-shadow: 0 0 0 3px rgba(178, 80, 0, 0.16);
+  box-shadow: 0 0 0 3px rgba(var(--amber-rgb), 0.18);
   flex: none;
 }
 
@@ -639,7 +639,7 @@ async function openInEditor(): Promise<void> {
 }
 
 .gh-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -674,11 +674,11 @@ async function openInEditor(): Promise<void> {
 }
 
 .file-row:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
 }
 
 .file-row:not(.sel):active {
-  background: rgba(0, 0, 0, 0.075);
+  background: var(--hover-strong);
 }
 
 /* 轻量选中：淡蓝底，保留文字与状态色 */
@@ -704,12 +704,12 @@ async function openInEditor(): Promise<void> {
   width: 16px;
   height: 16px;
   flex: none;
-  border: 1px solid rgba(0, 0, 0, 0.26);
+  border: 1px solid var(--line-check);
   border-radius: 4px;
-  background: #fff;
+  background: var(--field);
   display: inline-grid;
   place-items: center;
-  color: #fff;
+  color: var(--on-accent);
   transition: border-color 0.12s ease, background 0.12s ease, transform 0.1s ease;
 }
 
@@ -728,15 +728,15 @@ async function openInEditor(): Promise<void> {
 }
 
 .cb.checked {
-  background: var(--blue);
+  background: var(--blue-fill);
   border-color: transparent;
   animation: cbPop 0.16s ease-out;
 }
 
 .file-row.sel .cb.checked {
-  background: var(--blue);
+  background: var(--blue-fill);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
 }
 
 @keyframes cbPop {
@@ -776,24 +776,24 @@ async function openInEditor(): Promise<void> {
 .commit-box {
   flex: none;
   min-width: 0;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  border-top: 1px solid var(--line);
   padding: 12px 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .commit-fields {
   display: flex;
   flex-direction: column;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--soft);
   border-radius: 8px;
   transition: background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .commit-fields:focus-within {
-  background: #fff;
+  background: var(--field);
   box-shadow: 0 0 0 2px var(--blue-ring), inset 0 0 0 1px rgba(var(--blue-rgb), 0.55);
 }
 
@@ -836,7 +836,7 @@ async function openInEditor(): Promise<void> {
 }
 
 .type-prefix:hover {
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--chip-neutral);
 }
 
 .type-prefix:active:not(:disabled) {
@@ -844,7 +844,7 @@ async function openInEditor(): Promise<void> {
 }
 
 .type-prefix.empty {
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--chip-neutral);
   color: var(--ink-3);
   font-family: var(--font);
   font-size: 12px;
@@ -885,11 +885,11 @@ async function openInEditor(): Promise<void> {
 }
 
 .type-option:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--hover);
 }
 
 .type-option:active {
-  background: rgba(0, 0, 0, 0.09);
+  background: var(--hover-strong);
 }
 
 .type-code {
@@ -955,7 +955,7 @@ async function openInEditor(): Promise<void> {
   width: 100%;
   background: transparent;
   border: none;
-  border-top: 1px solid rgba(0, 0, 0, 0.055);
+  border-top: 1px solid var(--line-soft);
   border-radius: 0;
   padding: 0 10px;
   font-size: 13px;
@@ -984,7 +984,7 @@ async function openInEditor(): Promise<void> {
   resize: none;
   background: transparent;
   border: none;
-  border-top: 1px solid rgba(0, 0, 0, 0.055);
+  border-top: 1px solid var(--line-soft);
   border-radius: 0 0 8px 8px;
   padding: 7px 10px;
   font-size: 13px;
@@ -998,7 +998,7 @@ async function openInEditor(): Promise<void> {
   font-size: 12px;
   font-weight: 450;
   letter-spacing: 0.1px;
-  color: #9a9aa1;
+  color: var(--ink-4);
 }
 
 .commit-actions {
@@ -1041,16 +1041,16 @@ async function openInEditor(): Promise<void> {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #b9b9bf;
+  background: var(--ink-4);
   margin-top: 5px;
 }
 
 .pf-dot.ok {
-  background: #2f9e5b;
+  background: var(--green);
 }
 
 .pf-dot.err {
-  background: #d93c2f;
+  background: var(--red);
 }
 
 .pf-spin {
@@ -1058,7 +1058,7 @@ async function openInEditor(): Promise<void> {
   width: 10px;
   height: 10px;
   margin-top: 2px;
-  border: 1.5px solid rgba(0, 0, 0, 0.12);
+  border: 1.5px solid var(--spinner-track);
   border-top-color: var(--blue);
   border-radius: 50%;
   animation: pf-spin 0.8s linear infinite;
@@ -1077,7 +1077,7 @@ async function openInEditor(): Promise<void> {
 }
 
 .preflight.failed .pf-text {
-  color: #b3261e;
+  color: var(--red);
 }
 
 .pf-steps {
@@ -1096,19 +1096,19 @@ async function openInEditor(): Promise<void> {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--chip-neutral);
   color: var(--ink-2);
   white-space: nowrap;
 }
 
 .pf-chip.pass {
-  color: #1a7f37;
-  background: rgba(52, 199, 89, 0.15);
+  color: var(--green);
+  background: var(--green-tint);
 }
 
 .pf-chip.fail {
-  color: #c22a21;
-  background: rgba(255, 59, 48, 0.12);
+  color: var(--red);
+  background: var(--red-tint);
 }
 
 .pf-chip.skip {
@@ -1147,8 +1147,8 @@ async function openInEditor(): Promise<void> {
   overflow: auto;
   padding: 6px 7px;
   border-radius: 6px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: var(--field);
+  border: 1px solid var(--line-soft);
   font-family: var(--mono);
   font-size: 11.5px;
   line-height: 1.5;
@@ -1170,7 +1170,7 @@ async function openInEditor(): Promise<void> {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: #fff;
+  background: var(--bg);
 }
 
 .diff-empty {
@@ -1183,7 +1183,7 @@ async function openInEditor(): Promise<void> {
   gap: 8px;
   padding: 32px;
   text-align: center;
-  background: #fff;
+  background: var(--bg);
 }
 
 .de-ico {

@@ -651,7 +651,7 @@ onBeforeUnmount(() => {
   bottom: -1px;
   height: 2px;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--soft);
   pointer-events: none;
 }
 
@@ -692,7 +692,7 @@ onBeforeUnmount(() => {
   width: clamp(170px, 22%, 220px);
   padding: 8px 6px;
   background: var(--sidebar);
-  border-right: 1px solid rgba(0, 0, 0, 0.06);
+  border-right: 1px solid var(--line-soft);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -712,7 +712,7 @@ onBeforeUnmount(() => {
 }
 
 .cf-file:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--hover);
 }
 
 .cf-file.on {
@@ -786,7 +786,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .cf-path {
@@ -827,7 +827,7 @@ onBeforeUnmount(() => {
   gap: 1px;
   padding: 1px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--soft);
 }
 
 .cf-step .dn-btn {
@@ -851,7 +851,7 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--field);
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-2);
@@ -922,7 +922,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px 12px;
-  background: #fff;
+  background: var(--field);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.6;
@@ -942,14 +942,14 @@ onBeforeUnmount(() => {
 .cf-block {
   flex: none;
   padding: 10px 12px 12px;
-  border: 1px solid rgba(0, 0, 0, 0.07);
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--field);
   transition: border-color 0.14s ease;
 }
 
 .cf-block.cur:not(.picked):not(.focus) {
-  border-color: rgba(0, 0, 0, 0.16);
+  border-color: var(--line-bold);
 }
 
 .cf-block.picked {
@@ -1019,7 +1019,7 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: 2px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--seg-bg);
 }
 
 .cf-opt {
@@ -1035,14 +1035,14 @@ onBeforeUnmount(() => {
 
 .cf-opt:hover:not(.on) {
   color: var(--ink);
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--hover);
 }
 
 .cf-opt.on {
-  background: #fff;
+  background: var(--seg-on);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--seg-shadow);
 }
 
 .cf-opt:disabled {
@@ -1135,7 +1135,7 @@ onBeforeUnmount(() => {
 }
 
 .cf-dot.remote {
-  background: #9a6b2f;
+  background: var(--amber);
 }
 
 .cf-code,
@@ -1143,7 +1143,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.03);
+  background: var(--well);
   max-height: 172px;
   overflow: auto;
   user-select: text;
@@ -1177,8 +1177,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
-  background: #fff;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
 }
 
 .cf-progress {

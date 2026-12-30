@@ -188,7 +188,7 @@ async function submitCreateBranch(): Promise<void> {
   gap: 1px;
   padding: 2px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--seg-bg);
   margin-bottom: 6px;
 }
 
@@ -207,16 +207,16 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-tab.on {
-  background: #fff;
+  background: var(--seg-on);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--seg-shadow);
 }
 
 .b-search {
   width: 100%;
   height: 28px;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--soft);
   border: 1px solid transparent;
   border-radius: 6px;
   padding: 0 9px;
@@ -226,7 +226,7 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-search:focus {
-  background: #fff;
+  background: var(--field);
   border-color: var(--blue);
   box-shadow: 0 0 0 3px var(--blue-ring);
 }
@@ -252,8 +252,8 @@ async function submitCreateBranch(): Promise<void> {
   height: 26px;
   padding: 0 10px;
   border-radius: 6px;
-  background: var(--blue);
-  color: #fff;
+  background: var(--blue-fill);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -261,11 +261,11 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-hint-btn:hover:not(:disabled) {
-  background: var(--blue-hover);
+  background: var(--blue-fill-hover);
 }
 
 .b-hint-btn:active:not(:disabled) {
-  background: var(--blue-press);
+  background: var(--blue-fill-press);
 }
 
 .b-hint-btn:disabled {
@@ -291,7 +291,7 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-row:not(.cur):hover {
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--hover);
 }
 
 .b-row.cur {
@@ -380,7 +380,7 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-foot {
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  border-top: 1px solid var(--line-soft);
   margin-top: 4px;
   padding-top: 4px;
 }
@@ -397,7 +397,7 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-new:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--hover);
   text-decoration: none;
 }
 </style>

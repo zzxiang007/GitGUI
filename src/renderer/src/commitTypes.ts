@@ -5,21 +5,21 @@ export interface CommitType {
   bg: string
 }
 
-const CHIP_BG = '#f2f2f4'
-const CHIP_INK = '#3c3c41'
+const CHIP_BG = 'var(--chip-bg)'
+const CHIP_INK = 'var(--chip-ink)'
 
 export const COMMIT_TYPES: CommitType[] = [
-  { code: 'feat', label: '新功能', color: '#248a3d', bg: CHIP_BG },
-  { code: 'docs', label: '文档', color: '#0066cc', bg: CHIP_BG },
-  { code: 'refactor', label: '重构', color: '#b25000', bg: CHIP_BG },
-  { code: 'test', label: '测试', color: '#8944ab', bg: CHIP_BG },
-  { code: 'ci', label: '持续集成', color: '#007c89', bg: CHIP_BG },
-  { code: 'revert', label: '回滚', color: '#d1382e', bg: CHIP_BG },
-  { code: 'fix', label: '修复', color: '#d1382e', bg: CHIP_BG },
-  { code: 'style', label: '样式', color: '#6e6e73', bg: CHIP_BG },
-  { code: 'perf', label: '性能', color: '#b25000', bg: CHIP_BG },
-  { code: 'build', label: '构建', color: '#8e5a2b', bg: CHIP_BG },
-  { code: 'chore', label: '杂项', color: '#6e6e73', bg: CHIP_BG }
+  { code: 'feat', label: '新功能', color: 'var(--type-feat)', bg: CHIP_BG },
+  { code: 'docs', label: '文档', color: 'var(--type-docs)', bg: CHIP_BG },
+  { code: 'refactor', label: '重构', color: 'var(--type-refactor)', bg: CHIP_BG },
+  { code: 'test', label: '测试', color: 'var(--type-test)', bg: CHIP_BG },
+  { code: 'ci', label: '持续集成', color: 'var(--type-ci)', bg: CHIP_BG },
+  { code: 'revert', label: '回滚', color: 'var(--type-revert)', bg: CHIP_BG },
+  { code: 'fix', label: '修复', color: 'var(--type-fix)', bg: CHIP_BG },
+  { code: 'style', label: '样式', color: 'var(--type-style)', bg: CHIP_BG },
+  { code: 'perf', label: '性能', color: 'var(--type-perf)', bg: CHIP_BG },
+  { code: 'build', label: '构建', color: 'var(--type-build)', bg: CHIP_BG },
+  { code: 'chore', label: '杂项', color: 'var(--type-chore)', bg: CHIP_BG }
 ]
 
 /** 拆出已识别的类型前缀，未识别时 code 为 null 并原样返回 subject */
@@ -32,7 +32,7 @@ export function splitTypePrefix(subject: string): { code: string | null; text: s
 }
 
 export function typeColor(type: string): string {
-  return COMMIT_TYPES.find((t) => t.code === type)?.color ?? '#8b9199'
+  return COMMIT_TYPES.find((t) => t.code === type)?.color ?? 'var(--type-unknown)'
 }
 
 export interface StyledSubject {
@@ -53,5 +53,5 @@ export function splitStyledSubject(subject: string): StyledSubject | null {
 export function typeStyle(type: string): Record<string, string> {
   const t = COMMIT_TYPES.find((x) => x.code === type)
   if (!t) return { color: CHIP_INK, background: CHIP_BG }
-  return { color: t.color, background: `color-mix(in srgb, ${t.color} 13%, white)` }
+  return { color: t.color, background: `color-mix(in srgb, ${t.color} 14%, var(--surface))` }
 }

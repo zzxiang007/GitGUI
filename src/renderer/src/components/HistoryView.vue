@@ -557,7 +557,7 @@ watch(
                     v-for="(p, pi) in x.item.geom.paths"
                     :key="pi"
                     :d="p.d"
-                    :stroke="p.color"
+                    :style="{ stroke: p.color }"
                     :stroke-width="commitList.strokeW"
                     stroke-linecap="round"
                     stroke-linejoin="round"
@@ -568,15 +568,14 @@ watch(
                       :cx="x.item.geom.nodeX"
                       :cy="x.item.geom.nodeY"
                       :r="commitList.nodeR + 3.8"
-                      :fill="x.item.geom.nodeColor"
+                      :style="{ fill: x.item.geom.nodeColor }"
                       fill-opacity="0.16"
                     />
                     <circle
                       :cx="x.item.geom.nodeX"
                       :cy="x.item.geom.nodeY"
                       :r="commitList.nodeR + 0.4"
-                      :fill="x.item.geom.nodeColor"
-                      stroke="#fff"
+                      :style="{ fill: x.item.geom.nodeColor, stroke: 'var(--graph-halo)' }"
                       stroke-width="1.5"
                     />
                   </template>
@@ -585,8 +584,7 @@ watch(
                     :cx="x.item.geom.nodeX"
                     :cy="x.item.geom.nodeY"
                     :r="commitList.nodeR"
-                    :fill="x.item.geom.nodeColor"
-                    stroke="#fff"
+                    :style="{ fill: x.item.geom.nodeColor, stroke: 'var(--graph-halo)' }"
                     stroke-width="1.45"
                   />
                 </template>
@@ -903,7 +901,7 @@ watch(
   font-weight: 550;
   letter-spacing: 0;
   line-height: 1;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--soft);
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -927,7 +925,7 @@ watch(
 }
 
 .c-ref.branch {
-  background: rgba(0, 0, 0, 0.055);
+  background: var(--chip-neutral);
   color: var(--ink-2);
 }
 
@@ -950,11 +948,11 @@ watch(
 }
 
 .commit-row:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
 }
 
 .commit-row:not(.sel):active {
-  background: rgba(0, 0, 0, 0.075);
+  background: var(--hover-strong);
 }
 
 /* 轻量选中：淡蓝底，保留文字层级与分支标签颜色 */
@@ -1083,14 +1081,14 @@ watch(
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: #fff;
+  background: var(--bg);
 }
 
 .cd-top {
   flex: none;
   padding: 16px 18px 14px;
   border-bottom: 1px solid var(--line-soft);
-  background: #fff;
+  background: var(--bg);
 }
 
 .cd-head {
@@ -1147,7 +1145,7 @@ watch(
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--chip-neutral);
   color: var(--ink-2);
   font-size: 11px;
   font-weight: 600;
@@ -1216,8 +1214,8 @@ watch(
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid rgba(0, 0, 0, 0.06);
-  background: #fff;
+  border-right: 1px solid var(--line-soft);
+  background: var(--bg);
 }
 
 .cd-files-head {
@@ -1232,7 +1230,7 @@ watch(
   font-weight: 500;
   letter-spacing: 0.1px;
   color: var(--ink-3);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .cd-files-count {
@@ -1266,11 +1264,11 @@ watch(
 }
 
 .cd-file:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
 }
 
 .cd-file:not(.active):active {
-  background: rgba(0, 0, 0, 0.075);
+  background: var(--hover-strong);
 }
 
 .cd-file.active {
@@ -1321,7 +1319,7 @@ watch(
 }
 
 .cd-file.active .f-st {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .cd-file-empty {

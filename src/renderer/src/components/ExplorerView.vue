@@ -84,16 +84,16 @@ const blViewH = ref(520)
 let blameSeq = 0
 
 const BL_TINTS = [
-  'rgba(0, 113, 227, 0.55)',
-  'rgba(36, 138, 61, 0.55)',
-  'rgba(178, 80, 0, 0.5)',
-  'rgba(120, 90, 200, 0.5)',
-  'rgba(0, 150, 150, 0.5)',
-  'rgba(200, 80, 110, 0.45)'
+  'color-mix(in srgb, var(--blue) 60%, transparent)',
+  'color-mix(in srgb, var(--green) 60%, transparent)',
+  'color-mix(in srgb, var(--amber) 60%, transparent)',
+  'color-mix(in srgb, var(--type-test) 55%, transparent)',
+  'color-mix(in srgb, var(--type-ci) 55%, transparent)',
+  'color-mix(in srgb, var(--avatar-5) 55%, transparent)'
 ]
 
 function tintOf(ln: BlameLine): string {
-  if (ln.uncommitted) return 'rgba(178, 80, 0, 0.85)'
+  if (ln.uncommitted) return 'color-mix(in srgb, var(--amber) 85%, transparent)'
   let h = 0
   for (let i = 0; i < ln.shortHash.length; i++) h = (h * 31 + ln.shortHash.charCodeAt(i)) >>> 0
   return BL_TINTS[h % BL_TINTS.length]
@@ -842,7 +842,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  background: #fff;
+  background: var(--bg);
 }
 
 .ex-side {
@@ -853,7 +853,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   background: var(--sidebar);
-  border-right: 1px solid rgba(0, 0, 0, 0.07);
+  border-right: 1px solid var(--line);
 }
 
 .pane-resizer {
@@ -916,11 +916,11 @@ onBeforeUnmount(() => {
 }
 
 .ex-row:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
 }
 
 .ex-row:not(.sel):active {
-  background: rgba(0, 0, 0, 0.075);
+  background: var(--hover-strong);
 }
 
 .ex-row.sel {
@@ -985,8 +985,8 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid rgba(0, 0, 0, 0.07);
-  background: #fff;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
 }
 
 .ex-col-head {
@@ -996,7 +996,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .ex-col-title {
@@ -1035,11 +1035,11 @@ onBeforeUnmount(() => {
 }
 
 .ex-crow:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
 }
 
 .ex-crow:not(.sel):active {
-  background: rgba(0, 0, 0, 0.075);
+  background: var(--hover-strong);
 }
 
 .ex-crow.sel {
@@ -1125,7 +1125,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #fff;
+  background: var(--bg);
 }
 
 .ex-count {
@@ -1139,11 +1139,11 @@ onBeforeUnmount(() => {
 .ex-commit-head {
   flex: none;
   padding: 12px 16px 11px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
   display: flex;
   flex-direction: column;
   gap: 5px;
-  background: #fff;
+  background: var(--bg);
 }
 
 .ex-ch-top {
@@ -1182,7 +1182,7 @@ onBeforeUnmount(() => {
   flex: none;
   display: inline-grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--chip-neutral);
   color: var(--ink-2);
   font-size: 9px;
   font-weight: 600;
@@ -1276,7 +1276,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--bg);
 }
 
 .ex-bl-head {
@@ -1286,7 +1286,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 0 14px 0 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .ex-bl-path {
@@ -1338,15 +1338,15 @@ onBeforeUnmount(() => {
 }
 
 .bl-row:hover {
-  background: rgba(0, 0, 0, 0.035);
+  background: var(--soft);
 }
 
 .bl-row:active {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--soft-2);
 }
 
 .bl-row.un {
-  background: rgba(178, 80, 0, 0.04);
+  background: rgba(var(--amber-rgb), 0.05);
 }
 
 .bl-no {
@@ -1436,6 +1436,6 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   color: var(--ink-3);
   border-top: 1px solid var(--line-soft);
-  background: #fff;
+  background: var(--bg);
 }
 </style>

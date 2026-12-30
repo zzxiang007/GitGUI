@@ -16,7 +16,7 @@ const heatTotal = computed(() =>
   (state.stats?.heatmap ?? []).reduce((sum, d) => sum + Math.max(0, d.count), 0)
 )
 
-const legend = ['#eef0f3', '#dceafb', '#bad6f5', '#86b2e8', '#4f90df']
+const legend = ['var(--heat-0)', 'var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)']
 const weekDays = ['一', '二', '三', '四', '五', '六', '日']
 
 function heatColor(n: number): string {
@@ -168,7 +168,7 @@ function signed(n: number): string {
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 18px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .st-title {
@@ -264,7 +264,7 @@ function signed(n: number): string {
 }
 
 .st-metric + .st-metric {
-  border-left: 1px solid rgba(0, 0, 0, 0.07);
+  border-left: 1px solid var(--line);
 }
 
 .st-m-label {
@@ -289,7 +289,7 @@ function signed(n: number): string {
 }
 
 .st-m-val.del {
-  color: #c9362f;
+  color: var(--red);
 }
 
 .st-sec {
@@ -357,7 +357,7 @@ function signed(n: number): string {
   width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: 2.5px;
-  background: #eef0f3;
+  background: var(--heat-0);
   transition: transform 0.1s ease;
 }
 
@@ -434,7 +434,7 @@ function signed(n: number): string {
   min-width: 0;
   height: 3px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
   overflow: hidden;
 }
 

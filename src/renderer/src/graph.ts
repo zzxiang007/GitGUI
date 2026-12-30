@@ -32,7 +32,15 @@ export interface GraphGeom {
 export const LANE_W = 12
 export const ROW_H = 46
 
-const PALETTE = ['#4a86b8', '#4a9670', '#c4884a', '#8276bf', '#c4667a', '#3a909c', '#8e939c']
+const PALETTE = [
+  'var(--graph-0)',
+  'var(--graph-1)',
+  'var(--graph-2)',
+  'var(--graph-3)',
+  'var(--graph-4)',
+  'var(--graph-5)',
+  'var(--graph-6)'
+]
 
 function pickColor(colors: string[]): string {
   const used = new Set(colors.filter(Boolean))

@@ -67,9 +67,9 @@ const navText = computed(() =>
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
   overflow: hidden;
-  background: #fff;
+  background: var(--bg);
 }
 
 .diff-path {

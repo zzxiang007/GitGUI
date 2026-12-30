@@ -181,7 +181,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   flex: none;
   padding: 8px 6px;
   background: var(--sidebar);
-  border-right: 1px solid rgba(0, 0, 0, 0.06);
+  border-right: 1px solid var(--line-soft);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -211,13 +211,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .fp-place svg {
-  color: #6c8db5;
+  color: var(--folder-icon);
   flex: none;
   transition: color 0.1s ease;
 }
 
 .fp-place:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: var(--hover);
 }
 
 .fp-place.on {
@@ -227,7 +227,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .fp-place.on svg {
-  color: #4f7eae;
+  color: var(--folder-icon-active);
 }
 
 .fp-main {
@@ -244,7 +244,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   gap: 4px;
   height: 42px;
   padding: 0 10px 0 8px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .fp-bar .icon-btn:disabled {
@@ -310,15 +310,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .fp-row:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--hover);
 }
 
 .fp-row:active {
-  background: rgba(0, 0, 0, 0.085);
+  background: var(--hover-strong);
 }
 
 .fp-folder {
-  color: #6c8db5;
+  color: var(--folder-icon);
   flex: none;
 }
 
@@ -336,7 +336,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   font-size: 10.5px;
   font-weight: 500;
   color: var(--blue);
-  background: rgba(var(--blue-rgb), 0.08);
+  background: var(--blue-tint);
   padding: 1px 6px;
   border-radius: 4px;
 }
@@ -359,11 +359,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   flex: none;
   height: 52px;
   padding: 0 12px 0 16px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  border-top: 1px solid var(--line-soft);
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .fp-cur {

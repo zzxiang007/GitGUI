@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { UpdateCheckResult } from '@shared/types'
-import { askConfirm, installUpdate, state } from '../store'
+import { askConfirm, installUpdate, setTheme, state } from '../store'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -45,10 +45,14 @@ async function check(): Promise<void> {
   }
 }
 
+function toggleTheme(): void {
+  setTheme(state.theme === 'dark' ? 'light' : 'dark')
+}
+
 async function resetPreferences(): Promise<void> {
   const r = await askConfirm({
     title: '重置偏好设置',
-    message: '恢复默认界面设置并刷新，不影响仓库与提交记录。',
+    message: '恢复默认浅色外观与界面设置并刷新，不影响仓库与提交记录。',
     actions: [
       { key: 'cancel', text: '取消', style: 'ghost' },
       { key: 'reset', text: '重置', style: 'danger' }
@@ -123,8 +127,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
         </div>
         <div class="ab-row">
           <div class="ab-row-main">
+            <span class="ab-row-title">深色模式</span>
+            <span class="ab-row-sub">{{ state.theme === 'dark' ? '已启用暗色外观' : '使用浅色外观' }}</span>
+          </div>
+          <button
+            type="button"
+            class="ab-switch"
+            role="switch"
+            :aria-checked="state.theme === 'dark'"
+            aria-label="深色模式"
+            @click="toggleTheme"
+          >
+            <span class="ab-switch-knob"></span>
+          </button>
+        </div>
+        <div class="ab-row">
+          <div class="ab-row-main">
             <span class="ab-row-title">重置偏好设置</span>
-            <span class="ab-row-sub">恢复默认界面设置</span>
+            <span class="ab-row-sub">恢复默认外观与界面设置</span>
           </div>
           <button type="button" class="ab-btn" @click="resetPreferences">重置</button>
         </div>
@@ -142,8 +162,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   position: relative;
   width: 392px;
   border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.2), 0 3px 10px rgba(0, 0, 0, 0.06);
+  background: var(--surface);
+  box-shadow: var(--dialog-shadow);
 }
 
 .ab-close {
@@ -160,7 +180,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 }
 
 .ab-close:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -178,9 +198,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   border-radius: 15px;
   display: grid;
   place-items: center;
-  color: #fff;
-  background: linear-gradient(180deg, #35353a 0%, #1d1d1f 100%);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--mark-ink);
+  background: linear-gradient(180deg, var(--mark-from) 0%, var(--mark-to) 100%);
+  box-shadow: var(--mark-shadow);
 }
 
 .ab-name {
@@ -200,10 +220,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 
 .ab-list {
   margin: 0 16px 16px;
-  border: 1px solid rgba(0, 0, 0, 0.065);
+  border: 1px solid var(--line-soft);
   border-radius: 10px;
   overflow: hidden;
-  background: #fff;
+  background: var(--field);
 }
 
 .ab-row {
@@ -215,7 +235,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 }
 
 .ab-row + .ab-row {
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  border-top: 1px solid var(--line-soft);
 }
 
 .ab-row-main {
@@ -248,8 +268,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   height: 28px;
   padding: 0 11px;
   border-radius: 7px;
-  border: 1px solid rgba(0, 0, 0, 0.11);
-  background: #fff;
+  border: 1px solid var(--line-btn);
+  background: var(--surface);
   font-size: 12px;
   font-weight: 500;
   color: var(--ink);
@@ -258,12 +278,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 }
 
 .ab-btn:hover:not(:disabled) {
-  background: #f5f5f7;
-  border-color: rgba(0, 0, 0, 0.16);
+  background: var(--surface-2);
+  border-color: var(--line-bold);
 }
 
 .ab-btn:active:not(:disabled) {
-  background: #ebebef;
+  background: var(--surface-3);
 }
 
 .ab-btn:disabled {
@@ -272,11 +292,58 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 
 .ab-btn.primary {
   border-color: transparent;
-  background: var(--blue);
-  color: #fff;
+  background: var(--blue-fill);
+  color: var(--on-accent);
 }
 
 .ab-btn.primary:hover:not(:disabled) {
-  background: var(--blue-hover);
+  background: var(--blue-fill-hover);
+}
+
+.ab-btn.primary:active:not(:disabled) {
+  background: var(--blue-fill-press);
+}
+
+.ab-switch {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--switch-bg);
+  transition: background 0.18s var(--ease-out);
+}
+
+.ab-switch:hover {
+  filter: brightness(1.06);
+}
+
+.ab-switch:active .ab-switch-knob {
+  transform: scale(0.92);
+}
+
+.ab-switch[aria-checked='true'] {
+  background: var(--blue-fill);
+}
+
+.ab-switch[aria-checked='true'] .ab-switch-knob {
+  transform: translateX(16px);
+}
+
+.ab-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--switch-knob);
+  box-shadow: var(--switch-shadow);
+  transition: transform 0.18s var(--ease-out);
+}
+
+.ab-switch:active[aria-checked='true'] .ab-switch-knob {
+  transform: translateX(16px) scale(0.92);
 }
 </style>
