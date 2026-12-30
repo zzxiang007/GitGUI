@@ -1,5 +1,8 @@
 node_modules
 out
 dist
+src-tauri/target
+src-tauri/gen
+build/installer.exe
 .DS_Store
 *.log

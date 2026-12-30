@@ -1,0 +1,7 @@
+LangString win7Required 1033 "GitGUI 需要 Windows 7 或更高版本。"
+LangString x64WinRequired 1033 "GitGUI 需要 64 位 Windows。"
+LangString uninstallFailed 1033 "卸载失败"
+LangString appRunning 1033 "GitGUI 正在运行，是否关闭后继续？"
+LangString appClosing 1033 "正在关闭 GitGUI"
+LangString appCannotBeClosed 1033 "无法关闭正在运行的 GitGUI，请手动关闭后重试。"
+LangString decompressionFailed 1033 "解压失败"

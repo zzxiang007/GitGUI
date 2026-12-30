@@ -32,6 +32,15 @@ const next =
 pkg.version = next
 writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
 
+for (const rel of ['src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json']) {
+  const filePath = join(root, rel)
+  const before = readFileSync(filePath, 'utf8')
+  const after = rel.endsWith('.json')
+    ? before.replace(/("version"\s*:\s*")[^"]+(")/, `$1${next}$2`)
+    : before.replace(/^version\s*=\s*"[^"]+"/m, `version = "${next}"`)
+  if (after !== before) writeFileSync(filePath, after)
+}
+
 const readmePath = join(root, 'README.md')
 const readme = readFileSync(readmePath, 'utf8')
 const updated = readme

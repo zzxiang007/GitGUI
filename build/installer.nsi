@@ -2,11 +2,72 @@
 Unicode true
 !pragma warning disable 8000
 !addplugindir /x86-unicode "${BUILD_RESOURCES_DIR}\plugins"
+!addincludedir "${BUILD_RESOURCES_DIR}\nsis"
+!addincludedir "${BUILD_RESOURCES_DIR}\nsis\include"
+!addincludedir "${BUILD_RESOURCES_DIR}\nsis\lang"
+!ifndef VERSION
+  !define VERSION "0.3.0"
+!endif
+!ifndef APP_64
+  !error "缺少 APP_64 定义"
+!endif
+!define APP_ID "com.gitgui.app"
+!define APP_GUID "15b2d2ec-b643-54f0-b1b3-24ce9b3a89a5"
+!define UNINSTALL_APP_KEY "${APP_GUID}"
+!define INSTALL_REGISTRY_KEY "Software\15b2d2ec-b643-54f0-b1b3-24ce9b3a89a5"
+!define UNINSTALL_REGISTRY_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\15b2d2ec-b643-54f0-b1b3-24ce9b3a89a5"
+!define PRODUCT_NAME "GitGUI"
+!define PRODUCT_FILENAME "GitGUI"
+!define APP_FILENAME "GitGUI"
+!define APP_DESCRIPTION "轻量级 Git 客户端"
+!define SHORTCUT_NAME "GitGUI"
+!define UNINSTALL_DISPLAY_NAME "GitGUI ${VERSION}"
+!define COMPRESSION_METHOD "7z"
+!define MUI_ICON "${BUILD_RESOURCES_DIR}\icon.ico"
+!define MUI_UNICON "${BUILD_RESOURCES_DIR}\icon.ico"
+!define UNINSTALLER_ICON "${BUILD_RESOURCES_DIR}\icon.ico"
+!define INSTALL_MODE_PER_ALL_USERS
+!define INSTALL_MODE_PER_ALL_USERS_REQUIRED
+!define MULTIUSER_EXECUTIONLEVEL Highest
+!define MULTIUSER_INSTALLMODE_ALLOW_ELEVATION
+!include "StdUtils.nsh"
+!include "lang.nsh"
+!macro _isUpdated _a _b _t _f
+  ${StdUtils.TestParameter} $R9 "updated"
+  StrCmp "$R9" "true" `${_t}` `${_f}`
+!macroend
+!define isUpdated `"" isUpdated ""`
+!macro _isForceRun _a _b _t _f
+  ${StdUtils.TestParameter} $R9 "force-run"
+  StrCmp "$R9" "true" `${_t}` `${_f}`
+!macroend
+!define isForceRun `"" isForceRun ""`
+!macro _isKeepShortcuts _a _b _t _f
+  ${StdUtils.TestParameter} $R9 "keep-shortcuts"
+  StrCmp "$R9" "true" `${_t}` `${_f}`
+!macroend
+!define isKeepShortcuts `"" isKeepShortcuts ""`
+!macro _isNoDesktopShortcut _a _b _t _f
+  ${StdUtils.TestParameter} $R9 "no-desktop-shortcut"
+  StrCmp "$R9" "true" `${_t}` `${_f}`
+!macroend
+!define isNoDesktopShortcut `"" isNoDesktopShortcut ""`
+!macro _isDeleteAppData _a _b _t _f
+  ${StdUtils.TestParameter} $R9 "delete-app-data"
+  StrCmp "$R9" "true" `${_t}` `${_f}`
+!macroend
+!define isDeleteAppData `"" isDeleteAppData ""`
 ManifestDPIAware true
 Caption "GitGUI 安装"
 UninstallCaption "卸载 GitGUI"
 Icon "${MUI_ICON}"
 UninstallIcon "${MUI_UNICON}"
+SetCompressor /SOLID lzma
+SetCompressorDictSize 64
+!ifndef OUT_FILE
+  !define OUT_FILE "${BUILD_RESOURCES_DIR}\installer.exe"
+!endif
+OutFile "${OUT_FILE}"
 
 ; 自绘页面自己控制标题栏文字，去掉 NSIS 自动追加的 Installing / Completed 状态后缀
 LangString ^InstallingSubCaption 1033 ": 正在安装"
@@ -27,7 +88,7 @@ Var keepShortcuts
 !include "WinMessages.nsh"
 !include "nsDialogs.nsh"
 !include "common.nsh"
-!include "multiUser.nsh"
+!include "${BUILD_RESOURCES_DIR}\nsis\multiUser.nsh"
 !include "allowOnlyOneInstallerInstance.nsh"
 
 RequestExecutionLevel user
