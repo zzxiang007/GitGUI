@@ -12,6 +12,7 @@ export function translateError(raw: string): string {
     rule(/not fully merged/i, () => '这个分支里还有没合并的提交，Git 拒绝直接删除'),
     rule(/non-fast-forward|Updates were rejected because the remote contains work|\[rejected\][^\n]*(fetch first|non-fast-forward)|failed to push some refs/i, () => '远端有你还未拉取的新提交，推送被拒绝。请先点右上角「拉取」，再推送'),
     rule(/Authentication failed|could not read Username|terminal prompts disabled|Permission denied \(publickey\)|Repository not found|HTTP Basic: Access denied|Invalid username or password|could not read Password/i, () => '无法通过远端身份验证：请检查 Git 凭据、SSH Key 或仓库地址是否正确'),
+    rule(/No remote repository specified|does not appear to be a git repository|No such remote/i, () => '还没有配置远程仓库，无法抓取或拉取'),
     rule(/Could not resolve host|Failed to connect|Couldn't connect to server|Connection timed out|unable to access '?https?:|Operation timed out|Network is unreachable|SSL certificate problem|schannel/i, () => '连不上远端服务器：请检查网络、代理或证书设置后重试'),
     rule(/Please tell me who you are|unable to auto-detect email address|empty ident name|Author identity unknown/i, () => '还没有配置提交者身份：请在终端执行 git config --global user.name "名字" 和 git config --global user.email "邮箱"'),
     rule(/would be overwritten by (merge|checkout|switch)|Your local changes to the following files would be overwritten|untracked working tree files would be overwritten|Please commit your changes or stash them/i, () => '本地有未提交的改动会被这次操作覆盖，请先提交、暂存或放弃这些改动再试'),

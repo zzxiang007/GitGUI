@@ -408,8 +408,8 @@ onBeforeUnmount(() => {
           <button
             class="sync-btn"
             :class="{ active: state.status.behind > 0, running: pulling }"
-            :disabled="state.status.behind === 0 || state.busy"
-            :title="pulling ? '正在拉取远程更新' : state.status.behind > 0 ? `拉取 ${state.status.behind} 个提交` : '已是最新'"
+            :disabled="state.busy"
+            :title="pulling ? '正在拉取远程更新' : state.status.behind > 0 ? `拉取 ${state.status.behind} 个提交` : '抓取远程更新并拉取当前分支'"
             @click="s.doSync('pull')"
           >
             <span v-if="pulling" class="spinner sm"></span>

@@ -2161,6 +2161,10 @@ async function afterPullDone(msg: string, warning?: string): Promise<void> {
 
 async function doPull(): Promise<void> {
   if (state.busy || !state.status) return
+  if (state.status.pending) {
+    toast('请先处理当前合并或冲突，再拉取', true)
+    return
+  }
   state.busy = true
   state.syncAction = 'pull'
   try {
@@ -2171,6 +2175,14 @@ async function doPull(): Promise<void> {
     }
     if (!res.ok) {
       toast(res.error || '拉取失败', true)
+      return
+    }
+    if (res.fetchedOnly) {
+      await afterPullDone('已抓取，当前分支无可拉取内容', res.warning)
+      return
+    }
+    if (res.updated === false) {
+      await afterPullDone('已抓取，已是最新', res.warning)
       return
     }
     await afterPullDone(res.stashed ? '已拉取并恢复本地改动' : '已拉取', res.warning)

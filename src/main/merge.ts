@@ -564,11 +564,22 @@ async function commitLabel(repo: string, hash: string): Promise<string> {
   return r.code === 0 ? r.stdout.trim() || hash.slice(0, 7) : hash.slice(0, 7)
 }
 
-/** 拉取：脏工作区先自动 stash；冲突时返回逐块冲突数据，全部解决后再恢复本地改动 */
+/** 拉取：先抓取远程；有落后提交再自动 stash 并合并，无更新或分支无上游时只完成抓取 */
 export async function pullAuto(repo: string): Promise<PullOutcome> {
   const pre = await clearSession(repo)
   if (!pre.ok) return { ok: false, error: pre.error || '上一次冲突尚未处理' }
+  const fetch = await runGit(repo, ['fetch', '--prune'], { timeout: 120000 })
+  if (fetch.code !== 0) return { ok: false, error: errLine(fetch) }
+  const { branch, upstream } = await readHeadInfo(repo)
   const preHead = await revParse(repo, 'HEAD')
+  if (!preHead || !upstream) {
+    return { ok: true, stashed: false, updated: false, fetchedOnly: true }
+  }
+  const behindRes = await runGit(repo, ['rev-list', '--count', 'HEAD..@{u}'], { timeout: 10000 })
+  if (behindRes.code !== 0) return { ok: false, error: errLine(behindRes) }
+  if ((parseInt(behindRes.stdout.trim(), 10) || 0) === 0) {
+    return { ok: true, stashed: false, updated: false }
+  }
   const stashBefore = await revParse(repo, 'refs/stash')
   let stashed = false
   const st = await runGit(repo, ['status', '--porcelain'], { timeout: 20000 })
@@ -593,7 +604,6 @@ export async function pullAuto(repo: string): Promise<PullOutcome> {
   })
   if (await hasUnmerged(repo)) {
     session = { repo, op: 'pull', phase: 'merge', stashed, preHead, stashRef: null, autoClose: true }
-    const { branch, upstream } = await readHeadInfo(repo)
     const payload = await collectPayload(repo, 'merge', 'pull', { localLabel: branch, remoteLabel: upstream || '远端' })
     if (payload.files.length) return { ok: false, needsResolve: payload, stashed }
     const commit = await runGit(repo, ['commit', '--no-edit'], { timeout: 60000 })
@@ -610,17 +620,16 @@ export async function pullAuto(repo: string): Promise<PullOutcome> {
     const pop = await runGit(repo, ['stash', 'pop'], { timeout: 60000 })
     if (await hasUnmerged(repo)) {
       session = { repo, op: 'pull', phase: 'stash', stashed: true, preHead, stashRef: null, autoClose: true }
-      const { branch, upstream } = await readHeadInfo(repo)
       const payload = await collectPayload(repo, 'stash', 'pull', { localLabel: branch, remoteLabel: upstream || '远端' })
       if (payload.files.length) return { ok: false, needsResolve: payload, stashed: true }
       await dropAutopullStash(repo)
     } else if (pop.code !== 0) {
       session = null
-      return { ok: true, stashed: false, warning: `已拉取，但恢复本地改动失败：${errLine(pop)}` }
+      return { ok: true, stashed: false, updated: true, warning: `已拉取，但恢复本地改动失败：${errLine(pop)}` }
     }
   }
   session = null
-  return { ok: true, stashed }
+  return { ok: true, stashed, updated: true }
 }
 
 /** 合并分支：冲突时进入逐块解决流程 */

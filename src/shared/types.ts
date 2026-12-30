@@ -280,6 +280,10 @@ export interface PullOutcome extends ActionResult {
   needsResolve?: ConflictPayload
   stashed?: boolean
   warning?: string
+  /** false 表示已抓取且本地无需更新 */
+  updated?: boolean
+  /** 当前分支无上游 / 游离 HEAD / 尚无提交，仅执行了远程抓取 */
+  fetchedOnly?: boolean
 }
 
 export interface DiffResult {
