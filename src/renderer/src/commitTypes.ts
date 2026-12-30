@@ -52,11 +52,11 @@ export interface StyledSubject {
 
 /** 拆出类型、可选的模块标记与正文，保留模块原文供历史列表着色展示 */
 export function splitStyledSubject(subject: string): StyledSubject | null {
-  const m = subject.match(/^([a-zA-Z]+)((?:\([^)]*\))?!?):\s+([\s\S]*)$/)
+  const m = subject.match(/^([a-zA-Z]+)((?:\([^)]*\))?!?):\s*(\S[\s\S]*)$/)
   if (!m) return null
   const code = m[1].toLowerCase()
   if (!COMMIT_TYPES.some((t) => t.code === code)) return null
-  return { code, scope: `${m[2]}:`, text: m[3] }
+  return { code, scope: `${m[2]}:`, text: m[3].trimEnd() }
 }
 
 export function typeStyle(type: string): Record<string, string> {

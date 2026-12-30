@@ -51,13 +51,13 @@ async function submit(): Promise<void> {
       <div class="clone-body">
         <label class="fld">
           <span>仓库地址</span>
-          <input v-model="url" class="input" placeholder="https:// 或 git@…" spellcheck="false" />
+          <input v-model="url" class="input" placeholder="https:// 或 git@ 地址" spellcheck="false" />
         </label>
         <label class="fld">
           <span>本地目录</span>
           <div class="fld-row">
             <input v-model="state.cloneDir" class="input" placeholder="例如 D:\repos\my-project" spellcheck="false" />
-            <button class="btn-ghost" @click="browse">浏览…</button>
+            <button class="btn-ghost" @click="browse">浏览</button>
           </div>
         </label>
         <div v-if="err" class="fld-err">{{ err }}</div>
@@ -65,7 +65,7 @@ async function submit(): Promise<void> {
       <div class="dialog-foot">
         <button class="btn-ghost" @click="close">取消</button>
         <button class="btn-primary" :disabled="!url.trim() || !state.cloneDir.trim() || busy" @click="submit">
-          {{ busy ? '克隆中…' : '克隆' }}
+          {{ busy ? '克隆中' : '克隆' }}
         </button>
       </div>
     </div>
@@ -87,7 +87,6 @@ async function submit(): Promise<void> {
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-2);
-  letter-spacing: 0.1px;
 }
 
 .fld-row {

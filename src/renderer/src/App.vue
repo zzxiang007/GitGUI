@@ -12,11 +12,21 @@ import CloneModal from './components/CloneModal.vue'
 import FolderPickerModal from './components/FolderPickerModal.vue'
 import ConflictModal from './components/ConflictModal.vue'
 import CompareModal from './components/CompareModal.vue'
+import FileBranchCompareModal from './components/FileBranchCompareModal.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 import StatsView from './components/StatsView.vue'
+import AboutModal from './components/AboutModal.vue'
 
 const root = ref<HTMLElement | null>(null)
 const windowFocused = ref(true)
+const aboutOpen = ref(false)
+
+function openAbout(): void {
+  state.repoMenu = false
+  state.branchMenu = false
+  state.moreMenu = false
+  aboutOpen.value = true
+}
 
 const toastExpanded = ref(false)
 watch(
@@ -78,10 +88,13 @@ function closeMenus(): void {
   state.branchMenu = false
   state.moreMenu = false
   state.ctxMenu = null
+  state.fileCtxMenu = null
   state.commitTypeMenu = false
 }
 const headerMenuOpen = computed(() => state.repoMenu || state.branchMenu || state.moreMenu)
-const anyMenuOpen = computed(() => headerMenuOpen.value || !!state.ctxMenu || state.commitTypeMenu)
+const anyMenuOpen = computed(
+  () => headerMenuOpen.value || !!state.ctxMenu || !!state.fileCtxMenu || state.commitTypeMenu
+)
 function closeRepo(): void {
   state.repoMenu = false
   state.moreMenu = false
@@ -141,10 +154,42 @@ async function copyPath(): Promise<void> {
   s.toast('已复制路径')
 }
 
+function compareRowWithBranch(): void {
+  const row = ctxRows.value[0]
+  if (!row) return
+  s.openFileBranchCompare(row.path)
+}
+
+function compareFileCtxWithBranch(): void {
+  const m = state.fileCtxMenu
+  if (!m) return
+  s.openFileBranchCompare(m.path)
+}
+
+async function copyFileCtxPath(): Promise<void> {
+  const m = state.fileCtxMenu
+  if (!m) return
+  await window.api.copyText(m.path)
+  state.fileCtxMenu = null
+  s.toast('已复制路径')
+}
+
+function revealFileCtx(): void {
+  const m = state.fileCtxMenu
+  if (!m) return
+  void window.api.reveal(m.path)
+  state.fileCtxMenu = null
+}
+
 function onKey(e: KeyboardEvent): void {
   if (state.confirmReq) return
+  if (aboutOpen.value) return
   if (state.compare) {
     if (e.key === 'Escape') s.closeCompare()
+    return
+  }
+  if (state.fileCompare) {
+    if (e.key === 'Escape') s.closeFileBranchCompare()
     return
   }
   if (state.statsOpen) {
@@ -195,6 +240,7 @@ function onKey(e: KeyboardEvent): void {
     state.branchMenu = false
     state.moreMenu = false
     state.ctxMenu = null
+    state.fileCtxMenu = null
     state.commitTypeMenu = false
     state.cloneModal = false
   }
@@ -210,6 +256,7 @@ function onDocMouseDown(e: MouseEvent): void {
   }
   if (!t.closest('.ctx-menu')) {
     state.ctxMenu = null
+    state.fileCtxMenu = null
   }
   if (!t.closest('[data-type-menu]')) state.commitTypeMenu = false
 }
@@ -250,7 +297,7 @@ onBeforeUnmount(() => {
     <template v-if="!state.status">
       <header class="topbar">
         <div class="tb-left">
-          <span class="mark"><Icon name="branch" :size="14" :stroke="2" /></span>
+          <button class="mark mark-btn" type="button" title="关于 GitGUI" aria-label="关于 GitGUI" @click="openAbout"><Icon name="branch" :size="14" :stroke="2" /></button>
           <span class="repo-name plain">GitGUI</span>
         </div>
         <div class="tb-center"></div>
@@ -258,15 +305,18 @@ onBeforeUnmount(() => {
           <button
             v-if="state.update.status === 'ready'"
             class="update-pill"
-            :title="`新版本 v${state.update.version} 已下载，点击重启并安装`"
+            :title="`点击重启并安装 v${state.update.version}`"
             @click="s.installUpdate()"
           >
-            <Icon name="refresh" :size="12" :stroke="1.9" />重启更新 v{{ state.update.version }}
+            <Icon name="update" :size="12" :stroke="1.9" />重启更新 v{{ state.update.version }}
           </button>
+          <span v-else-if="state.update.status === 'downloading'" class="update-pill is-downloading" :title="`正在下载 v${state.update.version}（${state.update.percent}%）`">
+            <Icon name="update" :size="12" :stroke="1.9" class="upd-spin" />正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
+          </span>
           <div class="caps">
-            <button class="cap close" title="关闭" @click="winClose"><Icon name="x" :size="9" :stroke="2.2" /></button>
-            <button class="cap min" title="最小化" @click="winMin"><Icon name="win-min" :size="9" :stroke="2.4" /></button>
-            <button class="cap max" title="最大化" @click="winMax"><Icon name="win-max" :size="8" :stroke="2.2" /></button>
+            <button class="cap min" title="最小化" aria-label="最小化" @click="winMin"><Icon name="win-min" :size="12" :stroke="1.9" /></button>
+            <button class="cap max" :title="state.maximized ? '还原' : '最大化'" :aria-label="state.maximized ? '还原' : '最大化'" @click="winMax"><Icon :name="state.maximized ? 'win-restore' : 'win-max'" :size="12" :stroke="1.9" /></button>
+            <button class="cap close" title="关闭" aria-label="关闭" @click="winClose"><Icon name="win-close" :size="12" :stroke="1.9" /></button>
           </div>
         </div>
       </header>
@@ -277,7 +327,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <header class="topbar" :class="{ 'menu-open': headerMenuOpen }">
         <div class="tb-left">
-          <span class="mark"><Icon name="branch" :size="14" :stroke="2" /></span>
+          <button class="mark mark-btn" type="button" title="关于 GitGUI" aria-label="关于 GitGUI" @click="openAbout"><Icon name="branch" :size="14" :stroke="2" /></button>
           <div class="pop-anchor">
             <button class="repo-btn" data-pop title="仓库菜单" @click="toggleRepoMenu">
               <span>{{ state.status.name }}</span>
@@ -297,8 +347,8 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="menu-sep"></div>
               </template>
-              <button class="menu-item" @click="openFromMenu"><Icon name="folder" :size="15" />打开仓库…</button>
-              <button class="menu-item" @click="cloneFromMenu"><Icon name="download" :size="15" />克隆仓库…</button>
+              <button class="menu-item" @click="openFromMenu"><Icon name="folder" :size="15" />打开仓库</button>
+              <button class="menu-item" @click="cloneFromMenu"><Icon name="download" :size="15" />克隆仓库</button>
               <div class="menu-sep"></div>
               <button class="menu-item" @click="closeRepo"><Icon name="x" :size="15" />关闭仓库</button>
             </div>
@@ -346,8 +396,8 @@ onBeforeUnmount(() => {
               <Icon name="more" :size="16" :stroke="3" />
             </button>
             <div v-if="state.moreMenu" class="popover more-pop">
-              <button class="menu-item" @click="openStatsFromMenu"><Icon name="trend" :size="15" />仓库统计…</button>
               <button class="menu-item" @click="doFetch"><Icon name="refresh" :size="15" />抓取</button>
+              <button class="menu-item" @click="openStatsFromMenu"><Icon name="trend" :size="15" />仓库统计</button>
               <button class="menu-item" @click="revealRepo"><Icon name="folder" :size="15" />在资源管理器中打开</button>
               <div class="menu-sep"></div>
               <button class="menu-item" @click="closeRepo"><Icon name="x" :size="15" />关闭仓库</button>
@@ -356,15 +406,18 @@ onBeforeUnmount(() => {
           <button
             v-if="state.update.status === 'ready'"
             class="update-pill"
-            :title="`新版本 v${state.update.version} 已下载，点击重启并安装`"
+            :title="`点击重启并安装 v${state.update.version}`"
             @click="s.installUpdate()"
           >
-            <Icon name="refresh" :size="12" :stroke="1.9" />重启更新 v{{ state.update.version }}
+            <Icon name="update" :size="12" :stroke="1.9" />重启更新 v{{ state.update.version }}
           </button>
+          <span v-else-if="state.update.status === 'downloading'" class="update-pill is-downloading" :title="`正在下载 v${state.update.version}（${state.update.percent}%）`">
+            <Icon name="update" :size="12" :stroke="1.9" class="upd-spin" />正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
+          </span>
           <div class="caps">
-            <button class="cap close" title="关闭" @click="winClose"><Icon name="x" :size="9" :stroke="2.2" /></button>
-            <button class="cap min" title="最小化" @click="winMin"><Icon name="win-min" :size="9" :stroke="2.4" /></button>
-            <button class="cap max" title="最大化" @click="winMax"><Icon name="win-max" :size="8" :stroke="2.2" /></button>
+            <button class="cap min" title="最小化" aria-label="最小化" @click="winMin"><Icon name="win-min" :size="12" :stroke="1.9" /></button>
+            <button class="cap max" :title="state.maximized ? '还原' : '最大化'" :aria-label="state.maximized ? '还原' : '最大化'" @click="winMax"><Icon :name="state.maximized ? 'win-restore' : 'win-max'" :size="12" :stroke="1.9" /></button>
+            <button class="cap close" title="关闭" aria-label="关闭" @click="winClose"><Icon name="win-close" :size="12" :stroke="1.9" /></button>
           </div>
         </div>
       </header>
@@ -378,10 +431,12 @@ onBeforeUnmount(() => {
       </main>
     </template>
 
+    <AboutModal v-if="aboutOpen" @close="aboutOpen = false" />
     <CloneModal v-if="state.cloneModal" />
     <FolderPickerModal v-if="state.folderPickerTarget" />
     <ConflictModal v-if="state.conflictPayload" />
     <CompareModal v-if="state.compare" />
+    <FileBranchCompareModal v-if="state.fileCompare" />
     <ConfirmModal v-if="state.confirmReq" />
     <StatsView v-if="state.statsOpen" />
 
@@ -406,11 +461,25 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <div class="menu-sep"></div>
+      <button v-if="ctxRows.length === 1" class="menu-item" @click="compareRowWithBranch">
+        与分支对比
+      </button>
       <button v-if="ctxRows.length === 1" class="menu-item" @click="s.showFileHistory(ctxRows[0].path)">
         查看文件历史
       </button>
       <button class="menu-item" @click="copyPath">复制路径</button>
       <button v-if="ctxRows.length === 1" class="menu-item" @click="revealFile">在资源管理器中显示</button>
+    </div>
+
+    <div
+      v-if="state.fileCtxMenu"
+      class="popover ctx-menu"
+      :style="{ left: state.fileCtxMenu.x + 'px', top: state.fileCtxMenu.y + 'px' }"
+    >
+      <button class="menu-item" @click="compareFileCtxWithBranch">与分支对比</button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" @click="copyFileCtxPath">复制路径</button>
+      <button class="menu-item" @click="revealFileCtx">在资源管理器中显示</button>
     </div>
 
     <div

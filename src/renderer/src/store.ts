@@ -99,6 +99,8 @@ export const state = reactive({
   conflictPayload: null as ConflictPayload | null,
   conflictBusy: false,
   ctxMenu: null as CtxMenuState | null,
+  fileCtxMenu: null as { x: number; y: number; path: string } | null,
+  fileCompare: null as { path: string } | null,
   maximized: false,
   update: { status: 'idle', version: '', percent: 0 } as UpdateState,
   confirmReq: null as ConfirmRequest | null,
@@ -233,10 +235,10 @@ export const commitBlockReason = computed(() => {
   if (s.detached) return '当前处于游离 HEAD，请先切换到分支'
   if (s.pending || state.conflictPayload) return '请先处理当前合并或冲突'
   if (state.busy) {
-    if (state.commitPhase === 'pull') return '正在拉取远程更新…'
-    if (state.commitPhase === 'checks') return '正在执行提交前检查…'
-    if (state.commitPhase === 'commit') return '正在提交…'
-    return '正在处理，请稍候'
+    if (state.commitPhase === 'pull') return '正在拉取远程更新'
+    if (state.commitPhase === 'checks') return '正在执行提交前检查'
+    if (state.commitPhase === 'commit') return '正在提交'
+    return '正在处理'
   }
   if (!s.staged.length) return '请先勾选文件并暂存'
   if (!state.commitTitle.trim()) return '请填写提交说明'
@@ -317,8 +319,17 @@ export function installUpdate(): void {
   window.api.installUpdate()
 }
 
-export function checkUpdate(): void {
-  window.api.checkUpdate()
+export async function checkUpdate(): Promise<void> {
+  toast('正在检查更新')
+  try {
+    const res = await window.api.checkUpdate()
+    if (res.status === 'latest') toast('已是最新版本')
+    else if (res.status === 'downloading') toast(`正在下载 v${res.version}`)
+    else if (res.status === 'ready') toast(`v${res.version} 已下载，重启后生效`)
+    else toast(`检查更新失败：${res.message || '请检查网络'}`, true)
+  } catch (e) {
+    toast(`检查更新失败：${(e as Error)?.message ?? e}`, true)
+  }
 }
 
 export async function boot(): Promise<void> {
@@ -422,6 +433,8 @@ export async function applyOpen(status: RepoStatus, resetView = true): Promise<v
   state.refsTab = 'local'
   state.remoteBranches = []
   state.compare = null
+  state.fileCompare = null
+  state.fileCtxMenu = null
   state.statsOpen = false
   if (confirmResolve) {
     const r = confirmResolve
@@ -2334,18 +2347,46 @@ export function openCtxMenu(e: MouseEvent, key: string): void {
   const x = Math.min(e.clientX, window.innerWidth - 210)
   const y = Math.min(e.clientY, window.innerHeight - 300)
   state.ctxMenu = { x, y, keys: [...state.selectedKeys] }
+  state.fileCtxMenu = null
   state.branchMenu = false
   state.repoMenu = false
   state.moreMenu = false
   state.commitTypeMenu = false
 }
 
+/** 文件树 / 文件列表的右键菜单（单个文件） */
+export function openFileCtxMenu(e: MouseEvent, path: string): void {
+  const x = Math.min(e.clientX, window.innerWidth - 210)
+  const y = Math.min(e.clientY, window.innerHeight - 140)
+  state.fileCtxMenu = { x, y, path }
+  state.ctxMenu = null
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  state.commitTypeMenu = false
+}
+
+export function openFileBranchCompare(path: string): void {
+  state.ctxMenu = null
+  state.fileCtxMenu = null
+  state.compare = null
+  state.fileCompare = { path }
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  state.commitTypeMenu = false
+}
+
+export function closeFileBranchCompare(): void {
+  state.fileCompare = null
+}
+
 /** 窗口重新获得焦点时自动刷新状态（不打断任何进行中的弹窗 / 菜单） */
 let autoRefreshTimer: number | undefined
 
 export function scheduleAutoRefresh(): void {
-  if (!state.status || state.busy || state.conflictPayload || state.confirmReq || state.folderPickerTarget || state.cloneModal || state.statsOpen) return
-  if (state.commitTypeMenu || state.branchMenu || state.repoMenu || state.moreMenu || state.ctxMenu) return
+  if (!state.status || state.busy || state.conflictPayload || state.confirmReq || state.folderPickerTarget || state.cloneModal || state.statsOpen || state.fileCompare) return
+  if (state.commitTypeMenu || state.branchMenu || state.repoMenu || state.moreMenu || state.ctxMenu || state.fileCtxMenu) return
   if (document.hidden) return
   if (autoRefreshTimer) window.clearTimeout(autoRefreshTimer)
   autoRefreshTimer = window.setTimeout(() => {
@@ -2404,8 +2445,8 @@ async function runAutoFetch(): Promise<void> {
   const cur = state.status
   if (!cur || cur.unborn || !cur.upstream || cur.pending) return
   if (state.busy || pendingOps > 0 || document.hidden) return
-  if (state.conflictPayload || state.confirmReq || state.folderPickerTarget || state.cloneModal || state.statsOpen) return
-  if (state.commitTypeMenu || state.branchMenu || state.repoMenu || state.moreMenu || state.ctxMenu) return
+  if (state.conflictPayload || state.confirmReq || state.folderPickerTarget || state.cloneModal || state.statsOpen || state.fileCompare) return
+  if (state.commitTypeMenu || state.branchMenu || state.repoMenu || state.moreMenu || state.ctxMenu || state.fileCtxMenu) return
   autoFetching = true
   try {
     const res = await window.api.fetch()

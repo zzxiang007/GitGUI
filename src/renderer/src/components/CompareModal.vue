@@ -273,7 +273,7 @@ onMounted(async () => {
               <span v-if="f.status !== 'M'" class="cmp-st" :class="'st-' + f.status">{{ statusText(f.status) }}</span>
             </button>
             <div v-if="loading" class="cmp-list-empty">
-              <span class="spinner"></span><span>正在对比…</span>
+              <span class="spinner"></span><span>正在对比</span>
             </div>
             <div v-else-if="error" class="cmp-list-empty">对比失败</div>
             <div v-else-if="!files.length && validPair" class="cmp-list-empty">
@@ -309,7 +309,7 @@ onMounted(async () => {
             />
           </template>
           <div v-else class="cmp-diff-empty">
-            <template v-if="loading">正在对比…</template>
+            <template v-if="loading">正在对比</template>
             <template v-else-if="validPair && data && !files.length">没有可看的差异</template>
             <template v-else-if="validPair && !error">选择左侧文件查看具体改动</template>
           </div>
@@ -344,9 +344,9 @@ onMounted(async () => {
 }
 
 .cmp-head {
-  height: 52px;
+  height: 48px;
   flex: none;
-  padding: 0 10px 0 18px;
+  padding: 0 8px 0 18px;
   align-items: center;
 }
 
@@ -355,7 +355,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px 12px;
+  padding: 12px 16px;
 }
 
 .cmp-pick {
@@ -372,21 +372,27 @@ onMounted(async () => {
 }
 
 .cmp-select {
-  height: 30px;
+  height: 28px;
   min-width: 140px;
   max-width: 220px;
   padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: #fff;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: rgba(0, 0, 0, 0.04);
   font-family: var(--font);
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink);
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.cmp-select:hover {
+  background: rgba(0, 0, 0, 0.06);
 }
 
 .cmp-select:focus {
+  background: #fff;
   border-color: var(--blue);
   box-shadow: 0 0 0 3px var(--blue-ring);
   outline: none;
@@ -394,15 +400,15 @@ onMounted(async () => {
 
 .cmp-swap {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--ink-4);
+  color: var(--ink-3);
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
@@ -435,22 +441,22 @@ onMounted(async () => {
 }
 
 .cmp-chip {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: var(--soft);
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 11.5px;
   color: var(--ink-3);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   white-space: nowrap;
 }
 
 .cmp-chip b {
   font-family: var(--mono);
-  font-weight: 600;
-  color: var(--ink);
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 .cmp-chip .add,
@@ -473,8 +479,8 @@ onMounted(async () => {
   flex: none;
   margin: 0 16px 10px;
   padding: 7px 10px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.035);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.03);
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--ink-3);
@@ -489,17 +495,17 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   display: flex;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .cmp-files {
   flex: none;
-  width: clamp(220px, 28%, 300px);
+  width: clamp(220px, 26%, 280px);
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: #fff;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .cmp-search-wrap {
@@ -511,8 +517,7 @@ onMounted(async () => {
 .cmp-search-ico {
   position: absolute;
   left: 20px;
-  top: 50%;
-  margin-top: -3px;
+  top: 24px;
   transform: translateY(-50%);
   color: var(--ink-4);
   pointer-events: none;
@@ -520,11 +525,11 @@ onMounted(async () => {
 
 .cmp-search {
   width: 100%;
-  height: 30px;
+  height: 28px;
   padding: 0 26px 0 28px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid transparent;
-  background: rgba(0, 0, 0, 0.05);
+  background: rgba(0, 0, 0, 0.04);
   font-size: 12.5px;
   user-select: text;
 }
@@ -538,7 +543,7 @@ onMounted(async () => {
 .cmp-search-clear {
   position: absolute;
   right: 16px;
-  top: 50%;
+  top: 24px;
   transform: translateY(-50%);
   width: 20px;
   height: 20px;
@@ -557,13 +562,13 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 6px 10px;
+  padding: 2px 6px 10px;
 }
 
 .cmp-file {
   width: 100%;
   min-height: 38px;
-  padding: 4px 8px;
+  padding: 4px 7px;
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -677,12 +682,12 @@ onMounted(async () => {
 
 .cmp-foot {
   flex: none;
-  height: 56px;
+  height: 52px;
   padding: 0 14px 0 18px;
   display: flex;
   align-items: center;
   gap: 10px;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
   background: #fff;
 }
 

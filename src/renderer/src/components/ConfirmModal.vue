@@ -86,37 +86,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 }
 
 .cm-dialog {
-  width: 420px;
+  width: 408px;
 }
 
 .cm-head {
-  padding: 18px 20px 0;
+  padding: 20px 20px 0;
 }
 
 .cm-head .dialog-title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 20px;
   letter-spacing: -0.1px;
 }
 
 .cm-body {
-  padding: 6px 20px 14px;
+  padding: 8px 20px 16px;
 }
 
 .cm-msg {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.55;
   color: var(--ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .cm-detail {
-  margin: 8px 0 0;
+  margin: 6px 0 0;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--ink-3);
   white-space: pre-wrap;
   word-break: break-word;
@@ -131,7 +131,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  padding: 4px 20px 18px;
+  padding: 0 20px 18px;
   background: transparent;
 }
 
@@ -142,42 +142,43 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .cm-btn.ghost {
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(0, 0, 0, 0.12);
   background: #fff;
   color: var(--ink);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05), inset 0 0.5px 0 rgba(255, 255, 255, 0.8);
 }
 
 .cm-btn.ghost:hover:not(:disabled) {
-  background: #fafafb;
-  border-color: rgba(0, 0, 0, 0.2);
+  background: #f7f7f8;
+  border-color: rgba(0, 0, 0, 0.16);
 }
 
 .cm-btn.primary {
-  border: 1px solid rgba(0, 78, 166, 0.9);
-  background: linear-gradient(180deg, #1b84ff 0%, var(--blue) 100%);
-  box-shadow: 0 1px 1.5px rgba(0, 50, 120, 0.22), inset 0 0.5px 0 rgba(255, 255, 255, 0.26);
+  border: none;
+  background: var(--blue);
   color: #fff;
 }
 
 .cm-btn.primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #2b8eff 0%, var(--blue-hover) 100%);
+  background: var(--blue-hover);
+}
+
+.cm-btn.primary:active:not(:disabled) {
+  background: var(--blue-press);
 }
 
 .cm-btn.danger {
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(0, 0, 0, 0.12);
   background: #fff;
   color: var(--red);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
 }
 
 .cm-btn.danger:hover:not(:disabled) {
   background: var(--red-tint);
-  border-color: rgba(215, 0, 21, 0.3);
+  border-color: rgba(215, 0, 21, 0.28);
 }
 
 .cm-btn:disabled {

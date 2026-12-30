@@ -16,7 +16,7 @@ const heatTotal = computed(() =>
   (state.stats?.heatmap ?? []).reduce((sum, d) => sum + Math.max(0, d.count), 0)
 )
 
-const legend = ['#eef0f3', '#d6e6fb', '#aecdf7', '#7aadee', '#3b86e6']
+const legend = ['#eef0f3', '#dceafb', '#bad6f5', '#86b2e8', '#4f90df']
 const weekDays = ['一', '二', '三', '四', '五', '六', '日']
 
 function heatColor(n: number): string {
@@ -61,7 +61,7 @@ function signed(n: number): string {
 
       <div v-if="state.statsLoading && !state.stats" class="st-state">
         <span class="spinner"></span>
-        <span class="st-state-sub">正在统计提交记录…</span>
+        <span class="st-state-sub">正在统计提交记录</span>
       </div>
 
       <div v-else-if="state.statsError" class="st-state">
@@ -72,7 +72,6 @@ function signed(n: number): string {
       <div v-else-if="!state.stats || !state.stats.overview.commits" class="st-state">
         <span class="st-orb"><Icon name="trend" :size="18" :stroke="1.8" /></span>
         <span class="st-state-title">还没有可统计的提交</span>
-        <span class="st-state-sub">完成第一次提交后，这里会显示仓库的活跃度与贡献者</span>
       </div>
 
       <div v-else class="st-body">
@@ -152,21 +151,21 @@ function signed(n: number): string {
 }
 
 .stats-dialog {
-  width: 580px;
+  width: 584px;
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
+  border-radius: 12px;
 }
 
 .st-head {
-  height: 50px;
+  height: 48px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 10px 0 20px;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 0 8px 0 18px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .st-title {
@@ -202,31 +201,35 @@ function signed(n: number): string {
 }
 
 .st-body {
-  padding: 18px 20px 20px;
+  padding: 20px 22px 22px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
   overflow-y: auto;
 }
 
 .st-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  padding: 12px 0;
+  border: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 .st-metric {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 0 14px;
+  gap: 6px;
+  padding: 0 16px;
   min-width: 0;
 }
 
+.st-metric:first-child {
+  padding-left: 0;
+}
+
 .st-metric + .st-metric {
-  border-left: 1px solid var(--line-soft);
+  border-left: 1px solid rgba(0, 0, 0, 0.07);
 }
 
 .st-m-label {
@@ -235,12 +238,12 @@ function signed(n: number): string {
 }
 
 .st-m-val {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -387,9 +390,9 @@ function signed(n: number): string {
 .st-c-bar {
   flex: 1;
   min-width: 0;
-  height: 4px;
+  height: 3px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.05);
+  background: rgba(0, 0, 0, 0.045);
   overflow: hidden;
 }
 
@@ -397,7 +400,7 @@ function signed(n: number): string {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: rgba(var(--blue-rgb), 0.42);
+  background: rgba(var(--blue-rgb), 0.5);
 }
 
 .st-c-count {
@@ -416,13 +419,13 @@ function signed(n: number): string {
 }
 
 .st-state {
-  min-height: 190px;
+  min-height: 180px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 28px 24px 36px;
+  gap: 7px;
+  padding: 28px 24px 34px;
   text-align: center;
 }
 
@@ -430,28 +433,28 @@ function signed(n: number): string {
   font-size: 12px;
   line-height: 1.6;
   color: var(--ink-3);
-  max-width: 280px;
+  max-width: 300px;
 }
 
 .st-state-title {
   font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 .st-orb {
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
+  width: auto;
+  height: auto;
+  border-radius: 0;
   display: inline-grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.045);
-  color: var(--ink-3);
+  background: transparent;
+  color: var(--ink-4);
   margin-bottom: 2px;
 }
 
 .st-orb.warn {
-  background: var(--red-tint);
+  background: transparent;
   color: var(--red);
 }
 </style>

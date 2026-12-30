@@ -137,7 +137,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             </div>
           </div>
           <div ref="listEl" class="fp-list">
-            <div v-if="loading" class="fp-empty">加载中…</div>
+            <div v-if="loading" class="fp-empty">加载中</div>
             <div v-else-if="error" class="fp-empty err">{{ error }}</div>
             <div v-else-if="!cur?.dirs.length" class="fp-empty">没有子文件夹</div>
             <template v-else>
@@ -177,21 +177,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .fp-side {
-  width: 152px;
+  width: 156px;
   flex: none;
-  padding: 8px;
+  padding: 8px 6px;
   background: var(--sidebar);
-  border-right: 1px solid var(--line-soft);
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .fp-side-title {
   padding: 10px 8px 4px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.2px;
   color: var(--ink-3);
 }
@@ -199,7 +199,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .fp-place {
   height: 28px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -211,23 +211,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .fp-place svg {
-  color: #3b97f5;
+  color: #6c8db5;
   flex: none;
   transition: color 0.1s ease;
 }
 
 .fp-place:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: rgba(0, 0, 0, 0.045);
 }
 
 .fp-place.on {
   background: var(--sel);
-  color: var(--blue-press);
+  color: var(--ink);
   font-weight: 600;
 }
 
 .fp-place.on svg {
-  color: var(--blue);
+  color: #4f7eae;
 }
 
 .fp-main {
@@ -244,7 +244,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   gap: 4px;
   height: 42px;
   padding: 0 10px 0 8px;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .fp-bar .icon-btn:disabled {
@@ -304,7 +304,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   align-items: center;
   gap: 8px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 6px;
   text-align: left;
   transition: background 0.1s ease;
 }
@@ -318,7 +318,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .fp-folder {
-  color: #3b97f5;
+  color: #6c8db5;
   flex: none;
 }
 
@@ -336,9 +336,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   font-size: 10.5px;
   font-weight: 500;
   color: var(--blue);
-  background: var(--blue-tint);
-  padding: 2px 7px;
-  border-radius: 999px;
+  background: rgba(var(--blue-rgb), 0.08);
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 
 .fp-empty {
@@ -359,7 +359,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   flex: none;
   height: 52px;
   padding: 0 12px 0 16px;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
   display: flex;
   align-items: center;
   gap: 8px;

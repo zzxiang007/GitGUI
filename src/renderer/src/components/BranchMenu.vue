@@ -177,7 +177,7 @@ async function submitCreateBranch(): Promise<void> {
 
 <style scoped>
 .branch-pop {
-  top: 38px;
+  top: 34px;
   left: 0;
   width: 318px;
 }
@@ -188,8 +188,7 @@ async function submitCreateBranch(): Promise<void> {
   gap: 1px;
   padding: 2px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.065);
-  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.04);
+  background: rgba(0, 0, 0, 0.05);
   margin-bottom: 6px;
 }
 
@@ -211,17 +210,17 @@ async function submitCreateBranch(): Promise<void> {
   background: #fff;
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
 }
 
 .b-search {
   width: 100%;
-  height: 30px;
-  background: rgba(0, 0, 0, 0.05);
+  height: 28px;
+  background: rgba(0, 0, 0, 0.04);
   border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 0 10px;
-  font-size: 13px;
+  border-radius: 6px;
+  padding: 0 9px;
+  font-size: 12.5px;
   user-select: text;
   transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
@@ -234,10 +233,10 @@ async function submitCreateBranch(): Promise<void> {
 
 .b-hint {
   margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(var(--blue-rgb), 0.07);
-  border: 1px solid rgba(var(--blue-rgb), 0.16);
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: rgba(var(--blue-rgb), 0.055);
+  border: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -280,11 +279,11 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-row {
-  height: 34px;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 6px;
   font-size: 13px;
   cursor: default;
@@ -321,14 +320,14 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-cur {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--blue);
-  background: rgba(var(--blue-rgb), 0.12);
-  padding: 1px 6px;
-  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--ink-3);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
   flex: none;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .b-time {
@@ -381,9 +380,9 @@ async function submitCreateBranch(): Promise<void> {
 }
 
 .b-foot {
-  border-top: 1px solid var(--line-soft);
-  margin-top: 5px;
-  padding-top: 5px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  margin-top: 4px;
+  padding-top: 4px;
 }
 
 .b-new {

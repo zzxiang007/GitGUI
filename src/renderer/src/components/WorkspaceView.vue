@@ -29,7 +29,8 @@ import {
   prefetchDiff,
   cancelPrefetch
 } from '../store'
-import { COMMIT_TYPES, typeStyle } from '../commitTypes'
+import { usePaneResize } from '../usePaneResize'
+import { COMMIT_TYPES } from '../commitTypes'
 import Icon from './Icon.vue'
 import DiffView from './DiffView.vue'
 import DiffToolbar from './DiffToolbar.vue'
@@ -37,6 +38,16 @@ import FileIcon from './FileIcon.vue'
 
 const titleEl = ref<HTMLInputElement | null>(null)
 const fileScrollEl = ref<HTMLElement | null>(null)
+const listPaneEl = ref<HTMLElement | null>(null)
+
+const {
+  style: listPaneStyle,
+  resizing: listResizing,
+  widthPx: listWidthPx,
+  onPointerDown: onListResizeStart,
+  onKeyDown: onListResizeKey,
+  reset: resetListWidth
+} = usePaneResize(listPaneEl, 'gitgui.changesListWidth', { min: 220, max: 560, reserve: 520 })
 const diffRef = ref<InstanceType<typeof DiffView> | null>(null)
 const diffNav = ref({ count: 0, index: -1 })
 
@@ -47,21 +58,21 @@ function onDiffNav(v: { count: number; index: number }): void {
 const selectedType = computed(() => COMMIT_TYPES.find((t) => t.code === state.commitType) ?? null)
 
 const pfLineText = computed(() => {
-  if (state.commitPhase === 'pull') return '正在拉取远程更新…'
+  if (state.commitPhase === 'pull') return '正在拉取远程更新'
   if (state.commitPhase === 'checks') {
     const running = state.precommitSteps.find((s) => s.status === 'running')
-    return running ? `正在${running.label}…` : '正在执行提交前检查…'
+    return running ? `正在${running.label}` : '正在执行提交前检查'
   }
-  if (state.commitPhase === 'commit') return '正在提交…'
+  if (state.commitPhase === 'commit') return '正在提交'
   if (state.precommitNotice) return state.precommitNotice
   if (commitBlockReason.value) return commitBlockReason.value
   return '提交前自动拉取、格式化与检查'
 })
 
 const commitBtnLabel = computed(() => {
-  if (state.commitPhase === 'pull') return '拉取中…'
-  if (state.commitPhase === 'checks') return '检查中…'
-  if (state.commitPhase === 'commit') return '提交中…'
+  if (state.commitPhase === 'pull') return '拉取中'
+  if (state.commitPhase === 'checks') return '检查中'
+  if (state.commitPhase === 'commit') return '提交中'
   return `提交到 ${state.status?.branch ?? ''}`
 })
 
@@ -74,6 +85,15 @@ const checkDetailText = computed(() =>
       return `${s.label}${cmd}${status ? ` [${status}]` : ''}\n${s.output}`
     })
     .join('\n\n')
+)
+
+/** 仅在检查进行中、失败或有输出时展示，避免静态提示堆在提交框底部 */
+const showPreflight = computed(
+  () =>
+    !!state.commitPhase ||
+    !!state.precommitNotice ||
+    state.precommitSteps.length > 0 ||
+    (!!checkDetailText.value && !state.busy)
 )
 
 function toggleTypeMenu(): void {
@@ -209,7 +229,7 @@ async function openInEditor(): Promise<void> {
       </button>
     </div>
     <div class="workspace">
-    <aside class="list-pane">
+    <aside ref="listPaneEl" class="list-pane" :style="listPaneStyle">
       <div class="list-toolbar">
         <div class="search-wrap">
           <Icon name="search" :size="14" class="search-ico" />
@@ -280,67 +300,68 @@ async function openInEditor(): Promise<void> {
             <Icon :name="noMatch ? 'search' : 'check'" :size="15" :stroke="2.2" />
           </span>
           <span class="le-title">{{ noMatch ? '没有匹配的文件' : '工作区干净' }}</span>
-          <span v-if="!noMatch" class="le-sub">修改文件后会显示在这里</span>
         </div>
       </div>
 
       <div class="commit-box">
-        <div class="title-field">
-          <div class="type-anchor" data-type-menu>
-            <button
-              type="button"
-              class="type-prefix"
-              :class="{ empty: !selectedType }"
-              :style="selectedType ? typeStyle(selectedType.code) : undefined"
-              :disabled="state.busy"
-              title="提交类型"
-              @click.stop="toggleTypeMenu"
-            >
-              <span>{{ selectedType ? selectedType.code : '类型' }}</span>
-              <Icon name="chevron-down" :size="11" :stroke="2" />
-            </button>
-            <div v-if="state.commitTypeMenu" class="popover type-pop" @mousedown.stop>
+        <div class="commit-fields">
+          <div class="title-field">
+            <div class="type-anchor" data-type-menu>
               <button
-                v-for="t in COMMIT_TYPES"
-                :key="t.code"
                 type="button"
-                class="type-option"
-                :class="{ sel: state.commitType === t.code }"
-                @click="pickType(t.code)"
+                class="type-prefix"
+                :class="{ empty: !selectedType }"
+                :disabled="state.busy"
+                title="提交类型"
+                @click.stop="toggleTypeMenu"
               >
-                <span class="type-code" :style="typeStyle(t.code)">{{ t.code }}</span>
-                <span class="type-label">{{ t.label }}</span>
-                <Icon v-if="state.commitType === t.code" name="check" :size="13" :stroke="2.2" class="type-check" />
+                <span>{{ selectedType ? selectedType.code : '类型' }}</span>
+                <Icon name="chevron-down" :size="11" :stroke="2" />
               </button>
+              <div v-if="state.commitTypeMenu" class="popover type-pop" @mousedown.stop>
+                <button
+                  v-for="t in COMMIT_TYPES"
+                  :key="t.code"
+                  type="button"
+                  class="type-option"
+                  :class="{ sel: state.commitType === t.code }"
+                  @click="pickType(t.code)"
+                >
+                  <span class="type-code">{{ t.code }}</span>
+                  <span class="type-label">{{ t.label }}</span>
+                  <Icon v-if="state.commitType === t.code" name="check" :size="13" :stroke="2.2" class="type-check" />
+                </button>
+              </div>
             </div>
+            <input
+              ref="titleEl"
+              v-model="state.commitTitle"
+              class="input"
+              :disabled="state.busy"
+              placeholder="提交说明（必填）"
+              spellcheck="false"
+              @keydown="onKey($event, false)"
+            />
           </div>
           <input
-            ref="titleEl"
-            v-model="state.commitTitle"
-            class="input"
+            v-model="state.commitScope"
+            class="scope-input"
             :disabled="state.busy"
-            placeholder="提交说明（必填）"
+            placeholder="模块（选填）"
             spellcheck="false"
             @keydown="onKey($event, false)"
           />
+          <textarea
+            v-model="state.commitDesc"
+            class="textarea"
+            :disabled="state.busy"
+            placeholder="补充说明（选填）"
+            spellcheck="false"
+            @keydown="onKey($event, true)"
+          ></textarea>
         </div>
-        <input
-          v-model="state.commitScope"
-          class="scope-input"
-          :disabled="state.busy"
-          placeholder="模块（选填）"
-          spellcheck="false"
-          @keydown="onKey($event, false)"
-        />
-        <textarea
-          v-model="state.commitDesc"
-          class="textarea"
-          :disabled="state.busy"
-          placeholder="补充说明（选填）"
-          spellcheck="false"
-          @keydown="onKey($event, true)"
-        ></textarea>
         <div
+          v-if="showPreflight"
           class="preflight"
           :class="{ failed: !!state.precommitNotice && !state.busy, running: !!state.commitPhase }"
         >
@@ -384,6 +405,19 @@ async function openInEditor(): Promise<void> {
           </button>
         </div>
       </div>
+      <div
+        class="pane-resizer"
+        :class="{ dragging: listResizing }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整变更文件列表宽度"
+        :aria-valuenow="listWidthPx ?? undefined"
+        tabindex="0"
+        title="拖拽调整文件列表宽度，双击恢复默认"
+        @pointerdown="onListResizeStart"
+        @keydown="onListResizeKey"
+        @dblclick="resetListWidth"
+      ></div>
     </aside>
 
     <section class="detail-pane">
@@ -396,9 +430,6 @@ async function openInEditor(): Promise<void> {
           @next="diffRef?.nextChange()"
           @open="openInEditor"
         >
-          <span class="diff-state" :class="{ staged: activeRow.staged }">
-            <i></i>{{ activeRow.staged ? '已暂存' : '未暂存' }}
-          </span>
           <span class="f-count">
             <span v-if="activeRow.file.additions" class="add">+{{ activeRow.file.additions }}</span>
             <span v-if="activeRow.file.deletions" class="del">−{{ activeRow.file.deletions }}</span>
@@ -433,7 +464,6 @@ async function openInEditor(): Promise<void> {
           <Icon :name="detailEmpty.icon" :size="18" :stroke="2.2" />
         </span>
         <div class="de-title">{{ detailEmpty.title }}</div>
-        <div class="de-sub">{{ detailEmpty.sub }}</div>
       </div>
     </section>
     </div>
@@ -514,6 +544,42 @@ async function openInEditor(): Promise<void> {
   overflow: hidden;
 }
 
+.workspace .list-pane {
+  position: relative;
+}
+
+.pane-resizer {
+  position: absolute;
+  top: 0;
+  right: -10px;
+  bottom: 0;
+  width: 10px;
+  z-index: 8;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pane-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.pane-resizer:hover::after,
+.pane-resizer.dragging::after,
+.pane-resizer:focus-visible::after {
+  background: rgba(var(--blue-rgb), 0.55);
+}
+
+.pane-resizer:focus-visible {
+  outline: none;
+}
+
 .file-scroll {
   flex: 1;
   overflow-y: auto;
@@ -538,9 +604,9 @@ async function openInEditor(): Promise<void> {
 
 .gh-title {
   font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.15px;
-  color: var(--ink-2);
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: var(--ink-3);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -550,7 +616,7 @@ async function openInEditor(): Promise<void> {
   font-style: normal;
   font-family: var(--font);
   font-variant-numeric: tabular-nums;
-  font-weight: 400;
+  font-weight: 450;
   font-size: 11.5px;
   color: var(--ink-3);
   line-height: 1.45;
@@ -657,7 +723,6 @@ async function openInEditor(): Promise<void> {
 .cb.checked {
   background: var(--blue);
   border-color: transparent;
-  box-shadow: 0 0.5px 1px rgba(var(--blue-rgb), 0.3), inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
   animation: cbPop 0.16s ease-out;
 }
 
@@ -681,7 +746,7 @@ async function openInEditor(): Promise<void> {
 
 .f-name {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 450;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -692,7 +757,7 @@ async function openInEditor(): Promise<void> {
 
 .f-dir {
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 450;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -704,12 +769,25 @@ async function openInEditor(): Promise<void> {
 .commit-box {
   flex: none;
   min-width: 0;
-  border-top: 1px solid rgba(0, 0, 0, 0.09);
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
   padding: 12px 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   background: #fff;
+}
+
+.commit-fields {
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 8px;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.commit-fields:focus-within {
+  background: #fff;
+  box-shadow: 0 0 0 2px var(--blue-ring), inset 0 0 0 1px rgba(var(--blue-rgb), 0.55);
 }
 
 .title-field {
@@ -717,16 +795,10 @@ async function openInEditor(): Promise<void> {
   display: flex;
   align-items: center;
   height: 34px;
-  background: rgba(0, 0, 0, 0.045);
+  background: transparent;
   border: none;
-  border-radius: 7px;
-  box-shadow: none;
+  border-radius: 8px 8px 0 0;
   transition: background 0.12s ease, box-shadow 0.12s ease;
-}
-
-.title-field:focus-within {
-  background: #fff;
-  box-shadow: 0 0 0 3px var(--blue-ring), inset 0 0 0 0.5px rgba(var(--blue-rgb), 0.45);
 }
 
 .type-anchor {
@@ -743,16 +815,21 @@ async function openInEditor(): Promise<void> {
   border-radius: 5px;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: -0.1px;
-  transition: filter 0.12s ease, background 0.12s ease, transform 0.1s ease;
+  color: var(--ink-2);
+  transition: background 0.12s ease, transform 0.1s ease;
+}
+
+.type-prefix svg {
+  color: var(--ink-3);
 }
 
 .type-prefix:hover {
-  filter: brightness(0.96);
+  background: rgba(0, 0, 0, 0.055);
 }
 
 .type-prefix:active:not(:disabled) {
@@ -808,29 +885,33 @@ async function openInEditor(): Promise<void> {
   background: rgba(0, 0, 0, 0.09);
 }
 
-.type-option.sel {
-  background: rgba(var(--blue-rgb), 0.09);
-}
-
 .type-code {
-  width: 58px;
+  width: 62px;
   flex: none;
   height: 20px;
-  padding: 0 5px;
-  border-radius: 5px;
+  padding: 0 0 0 2px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1;
+  color: var(--ink-3);
+}
+
+.type-option.sel .type-code {
+  color: var(--blue-press);
+}
+
+.type-option.sel {
+  background: rgba(var(--blue-rgb), 0.09);
 }
 
 .type-label {
   flex: 1;
   text-align: left;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 
@@ -847,10 +928,10 @@ async function openInEditor(): Promise<void> {
 .title-field .input {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 34px;
   padding: 0 9px 0 5px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 450;
   background: transparent;
   border: none;
   box-shadow: none;
@@ -865,20 +946,20 @@ async function openInEditor(): Promise<void> {
 .scope-input {
   height: 30px;
   width: 100%;
-  background: rgba(0, 0, 0, 0.045);
+  background: transparent;
   border: none;
-  border-radius: 7px;
-  padding: 0 9px;
+  border-top: 1px solid rgba(0, 0, 0, 0.055);
+  border-radius: 0;
+  padding: 0 10px;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 450;
   user-select: text;
   box-shadow: none;
-  transition: background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .scope-input:focus {
-  background: #fff;
-  box-shadow: 0 0 0 3px var(--blue-ring), inset 0 0 0 0.5px rgba(var(--blue-rgb), 0.45);
+  background: transparent;
+  box-shadow: none;
 }
 
 .scope-input:disabled {
@@ -886,23 +967,31 @@ async function openInEditor(): Promise<void> {
 }
 
 .textarea:focus {
-  background: #fff;
-  box-shadow: 0 0 0 3px var(--blue-ring), inset 0 0 0 0.5px rgba(var(--blue-rgb), 0.45);
+  background: transparent;
+  box-shadow: none;
 }
 
 .textarea {
-  height: 48px;
+  height: 46px;
   width: 100%;
   resize: none;
-  background: rgba(0, 0, 0, 0.045);
+  background: transparent;
   border: none;
-  border-radius: 7px;
-  padding: 7px 9px;
+  border-top: 1px solid rgba(0, 0, 0, 0.055);
+  border-radius: 0 0 8px 8px;
+  padding: 7px 10px;
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.5;
   user-select: text;
   box-shadow: none;
-  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.commit-fields input::placeholder,
+.commit-fields textarea::placeholder {
+  font-size: 12px;
+  font-weight: 450;
+  letter-spacing: 0.1px;
+  color: #9a9aa1;
 }
 
 .commit-actions {
@@ -910,14 +999,13 @@ async function openInEditor(): Promise<void> {
   justify-content: stretch;
   align-items: center;
   gap: 7px;
-  margin-top: 4px;
 }
 
 .commit-actions .btn-primary {
   flex: 1;
   min-width: 0;
   max-width: 100%;
-  height: 32px;
+  height: 30px;
   border-radius: 7px;
   font-size: 13px;
   overflow: hidden;
@@ -1078,37 +1166,6 @@ async function openInEditor(): Promise<void> {
   background: #fff;
 }
 
-.diff-state {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 21px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--ink-2);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.diff-state i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ink-4);
-}
-
-.diff-state.staged {
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--ink-2);
-}
-
-.diff-state.staged i {
-  background: var(--blue);
-}
-
 .diff-empty {
   flex: 1;
   min-height: 0;
@@ -1116,80 +1173,63 @@ async function openInEditor(): Promise<void> {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 8px;
   padding: 32px;
   text-align: center;
   background: #fff;
 }
 
 .de-ico {
-  width: 60px;
-  height: 60px;
-  margin-bottom: 12px;
-  border-radius: 50%;
+  width: auto;
+  height: auto;
+  margin-bottom: 2px;
   display: inline-grid;
   place-items: center;
-  color: var(--ink-3);
-  background: var(--sidebar);
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  color: var(--ink-4);
+  background: transparent;
 }
 
 .de-ico.clean {
-  color: var(--blue);
-  background: rgba(0, 113, 227, 0.08);
-  box-shadow: none;
+  color: var(--green);
+  background: transparent;
 }
 
 .de-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
-  letter-spacing: -0.2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-2);
+  letter-spacing: -0.1px;
   line-height: 1.35;
-}
-
-.de-sub {
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--ink-3);
-  line-height: 1.5;
 }
 
 .list-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 56px 16px;
   text-align: center;
 }
 
 .le-ico {
-  width: 30px;
-  height: 30px;
-  margin-bottom: 8px;
-  border-radius: 50%;
+  width: auto;
+  height: auto;
+  margin-bottom: 2px;
   display: inline-grid;
   place-items: center;
-  color: var(--ink-3);
-  background: rgba(0, 0, 0, 0.05);
+  color: var(--ink-4);
+  background: transparent;
 }
 
 .le-ico.clean {
-  color: var(--blue);
-  background: rgba(0, 113, 227, 0.09);
+  color: var(--green);
+  background: transparent;
 }
 
 .le-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.le-sub {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 450;
   color: var(--ink-3);
-  line-height: 1.45;
+  line-height: 1.4;
 }
 </style>

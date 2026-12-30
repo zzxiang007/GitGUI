@@ -109,7 +109,7 @@ const remoteColLabel = computed(() => {
   return `远端 · ${p.remoteLabel}`
 })
 const primaryText = computed(() => {
-  if (state.conflictBusy) return '正在处理…'
+  if (state.conflictBusy) return '正在处理'
   if (payload.value?.phase === 'stash') return op.value === 'stashpop' ? '完成并应用' : '完成并继续'
   if (op.value === 'revert') return '完成撤销并提交'
   if (op.value === 'cherry') return '完成拣选并提交'
@@ -557,9 +557,9 @@ onBeforeUnmount(() => {
 }
 
 .cf-head {
-  height: 62px;
+  height: 56px;
   flex: none;
-  padding: 0 10px 0 18px;
+  padding: 0 8px 0 18px;
   align-items: center;
 }
 
@@ -588,7 +588,7 @@ onBeforeUnmount(() => {
   width: clamp(170px, 22%, 220px);
   padding: 8px 6px;
   background: var(--sidebar);
-  border-right: 1px solid var(--line-soft);
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -633,7 +633,8 @@ onBeforeUnmount(() => {
 }
 
 .cf-file.on .cf-file-name {
-  color: var(--blue);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .cf-file-dir {
@@ -676,13 +677,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .cf-path {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
@@ -781,7 +782,7 @@ onBeforeUnmount(() => {
   width: 100%;
   resize: none;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 10px 12px;
   background: #fff;
   font-family: var(--mono);
@@ -803,14 +804,13 @@ onBeforeUnmount(() => {
 .cf-block {
   flex: none;
   padding: 10px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  border-radius: 8px;
   background: #fff;
 }
 
 .cf-block.picked {
-  border-color: rgba(var(--blue-rgb), 0.45);
-  box-shadow: 0 0 0 2px rgba(var(--blue-rgb), 0.1);
+  border-color: rgba(var(--blue-rgb), 0.22);
 }
 
 .cf-block.focus {
@@ -876,7 +876,7 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: 2px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.065);
+  background: rgba(0, 0, 0, 0.05);
 }
 
 .cf-opt {
@@ -899,7 +899,7 @@ onBeforeUnmount(() => {
   background: #fff;
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
 }
 
 .cf-opt:disabled {
@@ -915,9 +915,9 @@ onBeforeUnmount(() => {
 .cf-smart {
   margin-top: 8px;
   padding: 6px 8px;
-  border-radius: 9px;
+  border-radius: 7px;
   background: rgba(var(--blue-rgb), 0.045);
-  border: 1px solid rgba(var(--blue-rgb), 0.18);
+  border: none;
 }
 
 .cf-smart-head {
@@ -933,19 +933,19 @@ onBeforeUnmount(() => {
 
 .cf-smart-note {
   color: var(--ink-3);
-  font-weight: 400;
+  font-weight: 450;
 }
 
 .cf-col {
   min-width: 0;
   padding: 6px;
-  border-radius: 9px;
+  border-radius: 7px;
   border: 1px solid transparent;
 }
 
 .cf-col.on {
-  background: rgba(var(--blue-rgb), 0.045);
-  border-color: rgba(var(--blue-rgb), 0.18);
+  background: rgba(var(--blue-rgb), 0.04);
+  border-color: rgba(var(--blue-rgb), 0.12);
 }
 
 .cf-col-head {
@@ -971,13 +971,13 @@ onBeforeUnmount(() => {
 .cf-line {
   flex: none;
   margin-left: auto;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--soft);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   font-family: var(--mono);
   font-size: 10.5px;
-  font-weight: 400;
-  color: var(--ink-3);
+  font-weight: 450;
+  color: var(--ink-4);
 }
 
 .cf-dot {
@@ -999,8 +999,8 @@ onBeforeUnmount(() => {
 .cf-missing {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 7px;
-  background: rgba(0, 0, 0, 0.035);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.03);
   max-height: 172px;
   overflow: auto;
   user-select: text;
@@ -1029,12 +1029,12 @@ onBeforeUnmount(() => {
 
 .cf-foot {
   flex: none;
-  height: 56px;
+  height: 54px;
   padding: 0 14px 0 16px;
   display: flex;
   align-items: center;
   gap: 8px;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
   background: #fff;
 }
 
