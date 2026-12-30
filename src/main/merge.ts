@@ -9,6 +9,7 @@ import type {
   ConflictKind,
   ConflictOp,
   ConflictPayload,
+  ConflictSegment,
   FileResolution,
   PullOutcome
 } from '@shared/types'
@@ -197,9 +198,29 @@ export function parseConflictFile(content: string): ParsedConflictFile {
 }
 
 function semanticBlock(raw: Extract<RawSegment, { kind: 'conflict' }>, phase: 'merge' | 'stash'): ConflictBlock {
-  return phase === 'stash'
-    ? { local: raw.theirs, remote: raw.ours, localMissing: false, remoteMissing: false }
-    : { local: raw.ours, remote: raw.theirs, localMissing: false, remoteMissing: false }
+  const block: ConflictBlock =
+    phase === 'stash'
+      ? { local: raw.theirs, remote: raw.ours, localMissing: false, remoteMissing: false }
+      : { local: raw.ours, remote: raw.theirs, localMissing: false, remoteMissing: false }
+  if (raw.base !== undefined) block.base = raw.base
+  return block
+}
+
+/** 在某一侧原文的行列表里顺序定位冲突块，返回起始行号（1 起）与下一块搜索起点 */
+function locateBlockLines(lines: string[], text: string, from: number): { line?: number; next: number } {
+  const parts = text === '' ? [] : text.split('\n')
+  if (!parts.length) return { line: -1, next: from }
+  for (let i = from; i + parts.length <= lines.length; i++) {
+    let ok = true
+    for (let j = 0; j < parts.length; j++) {
+      if (lines[i + j] !== parts[j]) {
+        ok = false
+        break
+      }
+    }
+    if (ok) return { line: i + 1, next: i + parts.length }
+  }
+  return { line: -1, next: from }
 }
 
 /** 按逐块选择重建文本文件；choices 与冲突块一一对应 */
@@ -288,6 +309,8 @@ interface Inspected {
   local: Buffer | null
   remote: Buffer | null
   textContent?: string
+  segments?: ConflictSegment[]
+  eol?: string
 }
 
 async function inspectFile(repo: string, path: string, stages: Stages, phase: 'merge' | 'stash'): Promise<Inspected | null> {
@@ -343,13 +366,37 @@ async function inspectFile(repo: string, path: string, stages: Stages, phase: 'm
   }
   const parsed = parseConflictFile(text)
   if (parsed.blocks.length) {
+    const localLines = local.toString('utf8').split(/\r?\n/)
+    const remoteLines = remote.toString('utf8').split(/\r?\n/)
+    let localCursor = 0
+    let remoteCursor = 0
+    const blocks = parsed.blocks.map((raw) => {
+      const b = semanticBlock(raw, phase)
+      const ll = locateBlockLines(localLines, b.local, localCursor)
+      if (ll.line && ll.line > 0) {
+        b.localLine = ll.line
+        localCursor = ll.next
+      }
+      const rl = locateBlockLines(remoteLines, b.remote, remoteCursor)
+      if (rl.line && rl.line > 0) {
+        b.remoteLine = rl.line
+        remoteCursor = rl.next
+      }
+      return b
+    })
+    let blockIdx = 0
+    const segments: ConflictSegment[] = parsed.segments.map((seg) =>
+      seg.kind === 'text' ? { text: seg.text } : { block: blockIdx++ }
+    )
     return {
       kind: 'text',
       binary: false,
-      blocks: parsed.blocks.map((raw) => semanticBlock(raw, phase)),
+      blocks,
       local,
       remote,
-      textContent: text
+      textContent: text,
+      segments,
+      eol: parsed.eol
     }
   }
   return {
@@ -376,7 +423,7 @@ async function collectPayload(
       autoPaths.push(path)
       continue
     }
-    files.push({ path, kind: info.kind, binary: info.binary, blocks: info.blocks })
+    files.push({ path, kind: info.kind, binary: info.binary, blocks: info.blocks, segments: info.segments, eol: info.eol })
   }
   if (autoPaths.length) {
     for (const p of autoPaths) await fs.rm(join(repo, p), { force: true })
@@ -677,6 +724,18 @@ export async function resolvePull(repo: string, resolutions: FileResolution[]): 
     const info = await inspectFile(repo, res.path, stages, phase)
     if (!info) {
       await fs.rm(join(repo, res.path), { force: true })
+      written.push(res.path)
+      continue
+    }
+    if (res.content !== undefined && (info.kind === 'text' || info.kind === 'whole')) {
+      let content = res.content
+      if (info.kind === 'text') {
+        const eol = (info.textContent ?? '').includes('\r\n') ? '\r\n' : '\n'
+        content = content.replace(/\r\n/g, '\n').replace(/\n/g, eol)
+      }
+      const full = join(repo, res.path)
+      await fs.mkdir(dirname(full), { recursive: true })
+      await fs.writeFile(full, content, 'utf8')
       written.push(res.path)
       continue
     }

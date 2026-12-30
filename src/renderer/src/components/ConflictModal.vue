@@ -1,34 +1,78 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ConflictBlock, ConflictChoice, ConflictFile, FileResolution } from '@shared/types'
 import { state, resolveConflicts, cancelConflicts } from '../store'
+import { suggestConflict } from '../conflictSuggest'
 import Icon from './Icon.vue'
 
 const curIdx = ref(0)
 const choices = ref<Record<string, (ConflictChoice | null)[]>>({})
+/** 自动选中的原因；用户手动改选后清空 */
+const autoPicked = ref<Record<string, (string | null)[]>>({})
+const editMode = ref<Record<string, boolean>>({})
+const editText = ref<Record<string, string>>({})
+/** 刚跳转到的冲突块，短暂高亮提示位置 */
+const focusKey = ref('')
+let focusTimer: number | undefined
+const scrollEl = ref<HTMLElement | null>(null)
+const editEl = ref<HTMLTextAreaElement | null>(null)
+const hint = ref('')
 
 const payload = computed(() => state.conflictPayload)
 const files = computed(() => payload.value?.files ?? [])
 const cur = computed<ConflictFile | null>(() => files.value[Math.min(curIdx.value, files.value.length - 1)] ?? null)
+
+function canManualEdit(f: ConflictFile): boolean {
+  if (f.binary) return false
+  if (f.kind === 'whole') return true
+  return f.kind === 'text' && !!f.segments
+}
 
 watch(
   () => state.conflictPayload,
   (p) => {
     if (!p) return
     const next: Record<string, (ConflictChoice | null)[]> = {}
-    for (const f of p.files) next[f.path] = f.blocks.map(() => null)
+    const auto: Record<string, (string | null)[]> = {}
+    for (const f of p.files) {
+      next[f.path] = f.blocks.map(() => null)
+      auto[f.path] = f.blocks.map(() => null)
+      f.blocks.forEach((b, bi) => {
+        const sg = suggestConflict(f, b)
+        if (sg?.auto) {
+          next[f.path][bi] = sg.choice
+          auto[f.path][bi] = sg.reason
+        }
+      })
+    }
     choices.value = next
+    autoPicked.value = auto
+    editMode.value = {}
+    editText.value = {}
     curIdx.value = 0
+    hint.value = ''
   },
   { immediate: true }
 )
 
-const totalBlocks = computed(() => files.value.reduce((n, f) => n + f.blocks.length, 0))
-const pickedCount = computed(() => {
-  let n = 0
-  for (const f of files.value) for (const c of choices.value[f.path] ?? []) if (c) n++
-  return n
+watch(curIdx, () => {
+  void nextTick(() => {
+    if (scrollEl.value) scrollEl.value.scrollTop = 0
+  })
 })
+
+const totalBlocks = computed(() => files.value.reduce((n, f) => n + f.blocks.length, 0))
+
+function filePicked(f: ConflictFile): number {
+  if (editMode.value[f.path] && canManualEdit(f)) return f.blocks.length
+  return (choices.value[f.path] ?? []).filter(Boolean).length
+}
+
+function fileDone(f: ConflictFile): boolean {
+  return f.blocks.length > 0 && filePicked(f) === f.blocks.length
+}
+
+const pickedCount = computed(() => files.value.reduce((n, f) => n + filePicked(f), 0))
 const allPicked = computed(() => totalBlocks.value > 0 && pickedCount.value === totalBlocks.value)
 
 const op = computed(() => payload.value?.op ?? (payload.value?.phase === 'stash' ? 'pull' : 'merge'))
@@ -98,6 +142,14 @@ function choiceOf(f: ConflictFile, bi: number): ConflictChoice | null {
   return choices.value[f.path]?.[bi] ?? null
 }
 
+function autoText(f: ConflictFile, bi: number): string {
+  return autoPicked.value[f.path]?.[bi] ?? ''
+}
+
+const autoCount = computed(() =>
+  files.value.reduce((n, f) => n + f.blocks.filter((_, bi) => !!autoText(f, bi)).length, 0)
+)
+
 function choose(f: ConflictFile, bi: number, c: ConflictChoice): void {
   if (state.conflictBusy) return
   const b = f.blocks[bi]
@@ -105,31 +157,155 @@ function choose(f: ConflictFile, bi: number, c: ConflictChoice): void {
   const arr = choices.value[f.path]
   if (!arr) return
   arr[bi] = c
+  if (autoPicked.value[f.path]) autoPicked.value[f.path][bi] = null
+  hint.value = ''
 }
 
-function filePicked(f: ConflictFile): number {
-  return (choices.value[f.path] ?? []).filter(Boolean).length
+function lineRange(start: number | undefined, text: string): string {
+  if (!start) return ''
+  if (!text) return `L${start}`
+  const n = text.split('\n').length
+  return n > 1 ? `L${start}–${start + n - 1}` : `L${start}`
 }
 
-function fileDone(f: ConflictFile): boolean {
-  return f.blocks.length > 0 && filePicked(f) === f.blocks.length
+const hasSuggestions = computed(() =>
+  files.value.some(
+    (f) =>
+      !editMode.value[f.path] &&
+      f.blocks.some((b, bi) => !choiceOf(f, bi) && !!suggestConflict(f, b))
+  )
+)
+
+function applySuggestions(): void {
+  if (state.conflictBusy) return
+  let n = 0
+  for (const f of files.value) {
+    if (editMode.value[f.path]) continue
+    const arr = choices.value[f.path]
+    if (!arr) continue
+    f.blocks.forEach((b, bi) => {
+      if (arr[bi]) return
+      const sg = suggestConflict(f, b)
+      if (sg) {
+        arr[bi] = sg.choice
+        if (autoPicked.value[f.path]) autoPicked.value[f.path][bi] = null
+        n++
+      }
+    })
+  }
+  hint.value = n ? `已按建议预选 ${n} 处，请逐块确认后再完成` : '没有可以自动建议的冲突块'
+}
+
+function fillFile(f: ConflictFile, kind: 'local' | 'remote'): void {
+  if (state.conflictBusy) return
+  if (editMode.value[f.path]) return
+  const arr = choices.value[f.path]
+  if (!arr) return
+  for (let i = 0; i < arr.length; i++) {
+    arr[i] = kind
+    if (autoPicked.value[f.path]) autoPicked.value[f.path][i] = null
+  }
+  hint.value = ''
 }
 
 function fill(kind: 'local' | 'remote'): void {
   if (state.conflictBusy) return
   for (const f of files.value) {
+    if (editMode.value[f.path]) continue
     const arr = choices.value[f.path]
     if (!arr) continue
-    for (let i = 0; i < arr.length; i++) arr[i] = kind
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = kind
+      if (autoPicked.value[f.path]) autoPicked.value[f.path][i] = null
+    }
   }
+  hint.value = ''
+}
+
+function jumpNextUnresolved(): void {
+  const total = files.value.length
+  if (!total) return
+  const startFile = Math.min(curIdx.value, total - 1)
+  for (let step = 0; step < total; step++) {
+    const fi = (startFile + step) % total
+    const f = files.value[fi]
+    if (fileDone(f)) continue
+    if (editMode.value[f.path] && canManualEdit(f)) continue
+    const arr = choices.value[f.path] ?? []
+    const bi = arr.findIndex((c) => !c)
+    if (bi < 0) continue
+    curIdx.value = fi
+    focusKey.value = `${fi}-${bi}`
+    if (focusTimer !== undefined) window.clearTimeout(focusTimer)
+    focusTimer = window.setTimeout(() => {
+      focusKey.value = ''
+      focusTimer = undefined
+    }, 1400)
+    void nextTick(() => {
+      const el = scrollEl.value?.querySelector(`[data-block="${fi}-${bi}"]`)
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    })
+    return
+  }
+}
+
+function joinUnion(a: string, b: string): string {
+  if (!a) return b
+  if (!b) return a
+  if (a === b) return a
+  return a + (a.endsWith('\n') ? '' : '\n') + b
+}
+
+function chosenText(b: ConflictBlock, c: ConflictChoice): string {
+  if (c === 'local') return b.local
+  if (c === 'remote') return b.remote
+  return joinUnion(b.local, b.remote)
+}
+
+/** 按当前逐块选择拼出完整文件（换行统一为 \n，提交时后端按原文件换行符写回） */
+function buildMerged(f: ConflictFile, arr: (ConflictChoice | null)[]): string {
+  if (f.kind === 'whole') return chosenText(f.blocks[0], arr[0] ?? 'local')
+  if (f.kind !== 'text' || !f.segments) return ''
+  return f.segments
+    .map((seg) =>
+      seg.text !== undefined ? seg.text : chosenText(f.blocks[seg.block ?? 0], arr[seg.block ?? 0] ?? 'local')
+    )
+    .join('\n')
+}
+
+function toggleEdit(f: ConflictFile): void {
+  if (state.conflictBusy || !canManualEdit(f)) return
+  if (editMode.value[f.path]) {
+    delete editMode.value[f.path]
+    delete editText.value[f.path]
+    hint.value = ''
+    return
+  }
+  const arr = choices.value[f.path] ?? []
+  editText.value[f.path] = buildMerged(f, arr)
+  editMode.value[f.path] = true
+  hint.value = ''
+  void nextTick(() => editEl.value?.focus())
+}
+
+function resetEditText(f: ConflictFile): void {
+  const arr = choices.value[f.path] ?? []
+  editText.value[f.path] = buildMerged(f, arr)
 }
 
 function finish(): void {
   if (!allPicked.value || state.conflictBusy) return
-  const resolutions: FileResolution[] = files.value.map((f) => ({
-    path: f.path,
-    choices: [...(choices.value[f.path] ?? [])] as ConflictChoice[]
-  }))
+  const resolutions: FileResolution[] = files.value.map((f) => {
+    const arr = choices.value[f.path] ?? []
+    if (editMode.value[f.path] && canManualEdit(f)) {
+      return {
+        path: f.path,
+        choices: arr.map((c) => c ?? 'local') as ConflictChoice[],
+        content: editText.value[f.path] ?? ''
+      }
+    }
+    return { path: f.path, choices: [...arr] as ConflictChoice[] }
+  })
   void resolveConflicts(resolutions)
 }
 
@@ -146,14 +322,17 @@ function onKey(e: KeyboardEvent): void {
   }
   if (e.key === 'Enter' && allPicked.value) {
     const t = e.target as HTMLElement | null
-    if (t && t.tagName === 'BUTTON') return
+    if (t && (t.tagName === 'BUTTON' || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return
     e.preventDefault()
     finish()
   }
 }
 
 onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  if (focusTimer !== undefined) window.clearTimeout(focusTimer)
+})
 </script>
 
 <template>
@@ -183,7 +362,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <span class="cf-file-dir">{{ splitPath(f.path).dir }}</span>
             </span>
             <span class="cf-count" :class="{ done: fileDone(f) }">
-              <Icon v-if="fileDone(f)" name="check" :size="12" :stroke="2.4" />
+              <template v-if="editMode[f.path] && canManualEdit(f)">手动</template>
+              <Icon v-else-if="fileDone(f)" name="check" :size="12" :stroke="2.4" />
               <template v-else>{{ filePicked(f) }}/{{ f.blocks.length }}</template>
             </span>
           </button>
@@ -192,16 +372,61 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <div class="cf-file-head">
             <span class="cf-path" :title="cur.path">{{ cur.path }}</span>
             <span class="cf-kind">{{ kindLabel(cur) }}</span>
+            <span v-if="editMode[cur.path] && canManualEdit(cur)" class="cf-manual">手动编辑结果</span>
+            <span class="cf-spacer"></span>
+            <template v-if="!editMode[cur.path] && cur.blocks.length">
+              <button class="cf-link sm" :disabled="state.conflictBusy" @click="fillFile(cur, 'local')">本文件全用本地</button>
+              <button class="cf-link sm" :disabled="state.conflictBusy" @click="fillFile(cur, 'remote')">全用远端</button>
+            </template>
+            <button
+              v-if="canManualEdit(cur)"
+              class="cf-toggle"
+              :class="{ on: editMode[cur.path] }"
+              :disabled="state.conflictBusy"
+              :title="editMode[cur.path] ? '返回逐块选择（手动修改将丢弃）' : '把合并结果当普通文本直接修改'"
+              @click="toggleEdit(cur)"
+            >
+              {{ editMode[cur.path] ? '放弃手动修改' : '编辑结果' }}
+            </button>
           </div>
-          <div class="cf-scroll">
+          <div v-if="editMode[cur.path] && canManualEdit(cur)" class="cf-edit-wrap">
+            <div class="cf-edit-hint">
+              <span>已按当前选择生成完整内容（未选的块按本地处理），可直接修改后完成。</span>
+              <span class="cf-spacer"></span>
+              <button class="cf-link sm" :disabled="state.conflictBusy" @click="resetEditText(cur)">按当前选择重新生成</button>
+            </div>
+            <textarea
+              ref="editEl"
+              v-model="editText[cur.path]"
+              class="cf-editor"
+              spellcheck="false"
+              wrap="off"
+              aria-label="编辑合并结果"
+            ></textarea>
+          </div>
+          <div v-else ref="scrollEl" class="cf-scroll">
             <div
               v-for="(b, bi) in cur.blocks"
               :key="cur.path + '#' + bi"
               class="cf-block"
-              :class="{ picked: !!choiceOf(cur, bi) }"
+              :class="{ picked: !!choiceOf(cur, bi), focus: focusKey === curIdx + '-' + bi }"
+              :data-block="curIdx + '-' + bi"
             >
               <div class="cf-block-head">
                 <span class="cf-block-title">{{ blockTitle(cur, bi) }}</span>
+                <span v-if="autoText(cur, bi)" class="cf-tag" :title="'按 diff3 祖先内容自动判断：' + autoText(cur, bi)">
+                  自动：{{ autoText(cur, bi) }}
+                </span>
+                <button
+                  v-else-if="suggestConflict(cur, b) && !choiceOf(cur, bi)"
+                  class="cf-suggest"
+                  :title="suggestConflict(cur, b)!.reason"
+                  :disabled="state.conflictBusy"
+                  @click="choose(cur, bi, suggestConflict(cur, b)!.choice)"
+                >
+                  建议：{{ suggestConflict(cur, b)!.choice === 'local' ? '用本地' : '用远端' }}
+                </button>
+                <span class="cf-spacer"></span>
                 <div class="cf-opts">
                   <button
                     class="cf-opt"
@@ -232,14 +457,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               </div>
               <div class="cf-cols">
                 <div class="cf-col" :class="{ on: choiceOf(cur, bi) === 'local' }">
-                  <div class="cf-col-head"><span class="cf-dot local"></span>{{ localColLabel }}</div>
+                  <div class="cf-col-head">
+                    <span class="cf-dot local"></span>
+                    <span class="cf-col-label">{{ localColLabel }}</span>
+                    <span v-if="lineRange(b.localLine, b.local)" class="cf-line">{{ lineRange(b.localLine, b.local) }}</span>
+                  </div>
                   <div v-if="b.localMissing" class="cf-missing">本地已删除该文件</div>
                   <div v-else-if="cur.binary" class="cf-missing">二进制文件，无法预览</div>
                   <pre v-else-if="!b.local" class="cf-missing">（空）</pre>
                   <pre v-else class="cf-code">{{ b.local }}</pre>
                 </div>
                 <div class="cf-col" :class="{ on: choiceOf(cur, bi) === 'remote' || choiceOf(cur, bi) === 'both' }">
-                  <div class="cf-col-head"><span class="cf-dot remote"></span>{{ remoteColLabel }}</div>
+                  <div class="cf-col-head">
+                    <span class="cf-dot remote"></span>
+                    <span class="cf-col-label">{{ remoteColLabel }}</span>
+                    <span v-if="lineRange(b.remoteLine, b.remote)" class="cf-line">{{ lineRange(b.remoteLine, b.remote) }}</span>
+                  </div>
                   <div v-if="b.remoteMissing" class="cf-missing">远端已删除该文件</div>
                   <div v-else-if="cur.binary" class="cf-missing">二进制文件，无法预览</div>
                   <pre v-else-if="!b.remote" class="cf-missing">（空）</pre>
@@ -251,8 +484,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </div>
       </div>
       <div class="cf-foot">
-        <span class="cf-progress">已选 <em :class="{ ok: allPicked }">{{ pickedCount }}</em> / {{ totalBlocks }} 处</span>
+        <span class="cf-progress">
+          已选 <em :class="{ ok: allPicked }">{{ pickedCount }}</em> / {{ totalBlocks }} 处
+          <template v-if="autoCount"> · 自动 {{ autoCount }} 处</template>
+        </span>
+        <span v-if="hint" class="cf-hint">{{ hint }}</span>
+        <button v-if="!allPicked" class="cf-link" :disabled="state.conflictBusy" @click="jumpNextUnresolved">
+          下一处未选
+        </button>
         <span class="cf-spacer"></span>
+        <button v-if="hasSuggestions" class="cf-link" :disabled="state.conflictBusy" @click="applySuggestions">
+          按建议预选
+        </button>
         <button class="cf-link" :disabled="state.conflictBusy" @click="fill('local')">全部用本地</button>
         <button class="cf-link" :disabled="state.conflictBusy" @click="fill('remote')">全部用远端</button>
         <button class="btn-ghost" :disabled="state.conflictBusy" @click="cancel">取消并还原</button>
@@ -266,9 +509,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <style scoped>
 .cf-dialog {
-  width: 980px;
+  width: 1000px;
   max-width: calc(100vw - 40px);
-  height: min(660px, calc(100vh - 48px));
+  height: min(680px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
 }
@@ -388,11 +631,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 .cf-file-head {
   flex: none;
-  height: 42px;
-  padding: 0 16px;
+  min-height: 42px;
+  padding: 0 12px 0 16px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -417,6 +660,46 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--ink-3);
 }
 
+.cf-manual {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--blue-tint);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--blue);
+}
+
+.cf-toggle {
+  flex: none;
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+}
+
+.cf-toggle:hover:not(:disabled) {
+  border-color: rgba(var(--blue-rgb), 0.4);
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.cf-toggle.on {
+  border-color: rgba(var(--blue-rgb), 0.45);
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.cf-toggle:disabled {
+  opacity: 0.5;
+}
+
 .cf-scroll {
   flex: 1;
   min-height: 0;
@@ -425,6 +708,56 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.cf-edit-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 16px;
+}
+
+.cf-edit-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cf-edit-hint > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-editor {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-ligatures: none;
+  color: var(--ink);
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+  user-select: text;
+}
+
+.cf-editor:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-ring);
 }
 
 .cf-block {
@@ -440,21 +773,57 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   box-shadow: 0 0 0 2px rgba(var(--blue-rgb), 0.1);
 }
 
+.cf-block.focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-ring);
+}
+
 .cf-block-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
 }
 
 .cf-block-title {
+  flex: none;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.cf-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--soft);
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.cf-suggest {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.1s ease;
+}
+
+.cf-suggest:hover:not(:disabled) {
+  background: rgba(var(--blue-rgb), 0.19);
+}
+
+.cf-suggest:disabled {
+  opacity: 0.5;
 }
 
 .cf-opts {
@@ -523,7 +892,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
+}
+
+.cf-col-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.cf-line {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--soft);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ink-3);
 }
 
 .cf-dot {
@@ -602,6 +989,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--blue);
 }
 
+.cf-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .cf-spacer {
   flex: 1;
   min-width: 0;
@@ -616,6 +1013,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   font-weight: 500;
   color: var(--blue);
   white-space: nowrap;
+}
+
+.cf-link.sm {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
 }
 
 .cf-link:hover:not(:disabled) {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { CommitSummary } from '@shared/types'
+import type { CommitSummary, DiffResult } from '@shared/types'
+import { translateError } from '../errors'
 import {
   state,
   visibleCommits,
@@ -12,12 +13,14 @@ import {
   prefetchCommit,
   cancelCommitPrefetch,
   toast,
+  errText,
   clearFileHistory
 } from '../store'
 import { usePaneResize } from '../usePaneResize'
 import Icon from './Icon.vue'
 import DiffView from './DiffView.vue'
 import DiffToolbar from './DiffToolbar.vue'
+import FileContentView from './FileContentView.vue'
 import FileIcon from './FileIcon.vue'
 import { LANE_W, ROW_H, layoutGraph, graphGeometry, type GraphGeom } from '../graph'
 import { avatarInitial, avatarStyle } from '../avatar'
@@ -191,6 +194,44 @@ const commitListEl = ref<HTMLElement | null>(null)
 const fileListEl = ref<HTMLElement | null>(null)
 const detailDiffRef = ref<InstanceType<typeof DiffView> | null>(null)
 const detailDiffNav = ref({ count: 0, index: -1 })
+
+// 完整文件视图：在不离开客户端的前提下核对某个历史版本的整份原文
+const fullMode = ref(false)
+const fullData = ref<DiffResult | null>(null)
+const fullLoading = ref(false)
+let fullSeq = 0
+
+watch(
+  () => [state.detail?.hash ?? '', state.detailFile] as const,
+  () => {
+    fullSeq++
+    fullMode.value = false
+    fullData.value = null
+    fullLoading.value = false
+  }
+)
+
+async function toggleFull(): Promise<void> {
+  const d = state.detail
+  const p = state.detailFile
+  if (!d || !p) return
+  if (fullMode.value) {
+    fullMode.value = false
+    return
+  }
+  fullMode.value = true
+  const seq = ++fullSeq
+  fullLoading.value = true
+  fullData.value = null
+  try {
+    const res = await window.api.fileAtCommit(d.hash, p)
+    if (seq === fullSeq) fullData.value = res
+  } catch (e) {
+    if (seq === fullSeq) fullData.value = { text: '', binary: false, note: translateError(errText(e)) }
+  } finally {
+    if (seq === fullSeq) fullLoading.value = false
+  }
+}
 
 const {
   style: listPaneStyle,
@@ -631,7 +672,7 @@ watch(
             <DiffToolbar
               v-if="state.detailFile"
               :path="state.detailFile"
-              :nav="detailDiffNav"
+              :nav="fullMode ? { count: 0, index: -1 } : detailDiffNav"
               :mode="state.diffMode"
               @prev="detailDiffRef?.prevChange()"
               @next="detailDiffRef?.nextChange()"
@@ -641,9 +682,24 @@ watch(
                 <span v-if="activeDetailFile.additions" class="add">+{{ activeDetailFile.additions }}</span>
                 <span v-if="activeDetailFile.deletions" class="del">−{{ activeDetailFile.deletions }}</span>
               </span>
+              <button
+                class="fv-btn"
+                :class="{ on: fullMode }"
+                :title="fullMode ? '回到改动对比' : '查看这次提交里该文件的完整内容'"
+                @click="toggleFull"
+              >
+                {{ fullMode ? '看差异' : '完整文件' }}
+              </button>
             </DiffToolbar>
+            <FileContentView
+              v-if="state.detailFile && fullMode"
+              :text="fullData?.text ?? ''"
+              :binary="fullData?.binary"
+              :note="fullData?.note"
+              :loading="fullLoading"
+            />
             <DiffView
-              v-if="state.detailFile"
+              v-else-if="state.detailFile"
               ref="detailDiffRef"
               :text="state.detailDiffText"
               :mode="state.diffMode"

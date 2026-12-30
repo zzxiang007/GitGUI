@@ -8,6 +8,7 @@ const props = defineProps<{
   path: string
   nav: { count: number; index: number }
   mode: 'inline' | 'split'
+  hideOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -51,7 +52,7 @@ const navText = computed(() =>
         <Icon name="lines" :size="15" />
       </button>
     </div>
-    <button type="button" class="icon-btn" title="在编辑器中打开" @click="emit('open')">
+    <button v-if="!hideOpen" type="button" class="icon-btn" title="在编辑器中打开" @click="emit('open')">
       <Icon name="external" :size="15" />
     </button>
   </div>

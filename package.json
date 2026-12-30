@@ -1,8 +1,8 @@
 {
-  "name": "gitgui",
-  "productName": "gitGUI",
+  "name": "GitGUI",
+  "productName": "GitGUI",
   "version": "0.1.0",
-  "description": "极简中文 Git 客户端",
+  "description": "轻量级 Git 客户端",
   "main": "./out/main/index.js",
   "private": true,
   "scripts": {
@@ -14,7 +14,7 @@
   },
   "build": {
     "appId": "com.gitgui.app",
-    "productName": "gitGUI",
+    "productName": "GitGUI",
     "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "dist"
@@ -23,7 +23,7 @@
       {
         "provider": "github",
         "owner": "zzxiang007",
-        "repo": "gitGUI",
+        "repo": "GitGUI",
         "releaseType": "release"
       }
     ],
@@ -56,7 +56,7 @@
       "packElevateHelper": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "artifactName": "gitGUI-${version}-setup-${arch}.${ext}",
+      "artifactName": "GitGUI-${version}-setup-${arch}.${ext}",
       "script": "installer.nsi"
     }
   },

@@ -203,8 +203,18 @@ export type ConflictKind = 'text' | 'whole' | 'deleted-local' | 'deleted-remote'
 export interface ConflictBlock {
   local: string
   remote: string
+  /** diff3 记录的共同祖先内容（仅文本冲突且 Git 写入了祖先段时提供） */
+  base?: string
   localMissing: boolean
   remoteMissing: boolean
+  /** 本地 / 远端原文中的起始行号（1 起，仅在原文中定位到块内容时给出） */
+  localLine?: number
+  remoteLine?: number
+}
+
+export interface ConflictSegment {
+  text?: string
+  block?: number
 }
 
 export interface ConflictFile {
@@ -212,6 +222,9 @@ export interface ConflictFile {
   kind: ConflictKind
   binary: boolean
   blocks: ConflictBlock[]
+  /** 文本冲突的完整拼装结构：按序拼接文本段与冲突块，用于结果预览与手动编辑 */
+  segments?: ConflictSegment[]
+  eol?: string
 }
 
 export type ConflictOp = 'pull' | 'merge' | 'revert' | 'cherry' | 'stashpop'
@@ -227,6 +240,45 @@ export interface ConflictPayload {
 export interface FileResolution {
   path: string
   choices: ConflictChoice[]
+  /** 手动编辑后的完整文件内容；提供时优先于 choices（仅文本类冲突生效） */
+  content?: string
+}
+
+export interface CompareFile {
+  path: string
+  status: FileStatus
+  additions: number
+  deletions: number
+}
+
+export interface BranchCompare {
+  base: string
+  head: string
+  /** head 有而 base 没有的提交数 */
+  ahead: number
+  /** base 有而 head 没有的提交数 */
+  behind: number
+  files: CompareFile[]
+  /** 无共同祖先时退回两端直接比较 */
+  fallback: boolean
+}
+
+export interface BlameLine {
+  line: number
+  hash: string
+  shortHash: string
+  author: string
+  date: string
+  summary: string
+  text: string
+  uncommitted: boolean
+}
+
+export interface BlameData {
+  lines: BlameLine[]
+  total: number
+  truncated: boolean
+  untracked?: boolean
 }
 
 export interface PullOutcome extends ActionResult {
@@ -293,6 +345,10 @@ export interface GitApi {
   fileCommits(path: string, limit?: number): Promise<CommitSummary[]>
   commitDetail(hash: string): Promise<CommitDetail>
   commitFileDiff(hash: string, path: string): Promise<DiffResult>
+  fileAtCommit(hash: string, path: string): Promise<DiffResult>
+  blameFile(path: string): Promise<BlameData>
+  compareBranches(base: string, head: string): Promise<BranchCompare>
+  compareFileDiff(base: string, head: string, path: string): Promise<DiffResult>
   stats(key?: string): Promise<StatsData>
   reveal(path?: string): Promise<void>
   openFile(relPath: string): Promise<void>

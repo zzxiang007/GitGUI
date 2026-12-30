@@ -186,6 +186,12 @@ function registerIpc(): void {
   ipcMain.handle('git:fileCommits', (_e, p: string, limit?: number) => git.listFileCommits(requireRepo(), p, limit))
   ipcMain.handle('git:commitDetail', (_e, hash: string) => git.commitDetailCached(requireRepo(), hash))
   ipcMain.handle('git:commitFileDiff', (_e, hash: string, p: string) => git.commitFileDiffCached(requireRepo(), hash, p))
+  ipcMain.handle('git:fileAtCommit', (_e, hash: string, p: string) => git.fileAtCommit(requireRepo(), hash, p))
+  ipcMain.handle('git:blame', (_e, p: string) => git.blameFile(requireRepo(), p))
+  ipcMain.handle('git:compareBranches', (_e, base: string, head: string) => git.compareBranches(requireRepo(), base, head))
+  ipcMain.handle('git:compareFileDiff', (_e, base: string, head: string, p: string) =>
+    git.compareFileDiff(requireRepo(), base, head, p)
+  )
   ipcMain.handle('git:stats', (_e, key?: string) => git.getStats(requireRepo(), typeof key === 'string' ? key : undefined))
 
   ipcMain.handle('shell:reveal', async (_e, p?: string) => {

@@ -3,11 +3,15 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 import type {
   ActionResult,
+  BlameData,
+  BlameLine,
+  BranchCompare,
   BranchInfo,
   CommitDetail,
   CommitFile,
   CommitRef,
   CommitSummary,
+  CompareFile,
   ContributorStat,
   DiffResult,
   FileEntry,
@@ -1277,4 +1281,157 @@ export async function openRepoAt(rawPath: string, addRecentFn: (p: string) => an
   } catch (e: any) {
     return { ok: false, error: e?.message || '打开仓库失败' }
   }
+}
+
+async function verifyRef(repoPath: string, ref: string): Promise<boolean> {
+  if (!ref || ref.startsWith('-')) return false
+  const r = await runGit(repoPath, ['rev-parse', '-q', '--verify', `${ref}^{commit}`], { timeout: 5000 })
+  return r.code === 0
+}
+
+/** 两个分支的对比基准：优先 merge-base，无共同祖先时退回 base 本身 */
+async function compareBaseSpec(repoPath: string, base: string, head: string): Promise<{ mb: string; fallback: boolean }> {
+  const r = await runGit(repoPath, ['merge-base', base, head], { timeout: 10000 })
+  const mb = r.code === 0 ? r.stdout.trim() : ''
+  return mb ? { mb, fallback: false } : { mb: base, fallback: true }
+}
+
+function parseNameStatus(out: string): Map<string, FileStatus> {
+  const map = new Map<string, FileStatus>()
+  const tokens = out.split('\0')
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]
+    if (!tok) continue
+    const status = tok[0] || 'M'
+    // -z + --no-renames：状态与路径各占一个 token
+    const p = tokens[++i] ?? ''
+    if (p) map.set(p, normalizeStatus(status === 'T' ? 'M' : status))
+  }
+  return map
+}
+
+/** 对比两个分支：head 相对分叉点带来的文件改动与提交差距 */
+export async function compareBranches(repoPath: string, base: string, head: string): Promise<BranchCompare> {
+  const [okBase, okHead] = await Promise.all([verifyRef(repoPath, base), verifyRef(repoPath, head)])
+  if (!okBase) throw new Error('基准分支不存在')
+  if (!okHead) throw new Error('要对比的分支不存在')
+  const { mb, fallback } = await compareBaseSpec(repoPath, base, head)
+  const range = fallback ? [base, head] : [mb, head]
+  const [cntR, nsR, numR] = await Promise.all([
+    runGit(repoPath, ['rev-list', '--left-right', '--count', `${base}...${head}`], { timeout: 15000 }),
+    runGit(repoPath, ['diff', '--no-renames', '--name-status', '-z', ...range], { timeout: 20000 }),
+    runGit(repoPath, ['diff', '--no-renames', '--numstat', '-z', ...range], { timeout: 20000 })
+  ])
+  if (nsR.code !== 0) throw new Error(errLine(nsR))
+  let behind = 0
+  let ahead = 0
+  if (cntR.code === 0) {
+    const [l, r] = cntR.stdout.trim().split(/\s+/).map((n) => parseInt(n, 10) || 0)
+    behind = l ?? 0
+    ahead = r ?? 0
+  }
+  const statusMap = parseNameStatus(nsR.stdout)
+  const numMap = parseNumstat(numR.code === 0 ? numR.stdout : '')
+  const files: CompareFile[] = [...statusMap.entries()]
+    .map(([path, status]) => {
+      const n = numMap.get(path)
+      return { path, status, additions: n?.a ?? 0, deletions: n?.d ?? 0 }
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return { base, head, ahead, behind, files, fallback }
+}
+
+/** 分支对比中单个文件的 diff（与对比口径一致：分叉点 → head） */
+export async function compareFileDiff(repoPath: string, base: string, head: string, path: string): Promise<DiffResult> {
+  const { mb, fallback } = await compareBaseSpec(repoPath, base, head)
+  const range = fallback ? [base, head] : [mb, head]
+  const r = await runGit(repoPath, ['diff', '--no-color', '-U3', '--no-renames', ...range, '--', path], {
+    timeout: 20000,
+    literal: true
+  })
+  if (r.code !== 0) throw new Error(errLine(r))
+  if (/^Binary files .* differ$/m.test(r.stdout)) return { text: '', binary: true }
+  if (r.stdout.length > 6_000_000) return { text: '', binary: false, note: '差异过大，无法内联预览' }
+  return { text: r.stdout, binary: false }
+}
+
+/** 读取指定提交里的完整文件文本（用于核对旧版本原文） */
+export async function fileAtCommit(repoPath: string, hash: string, path: string): Promise<DiffResult> {
+  const spec = `${hash}:${path}`
+  const r = await runGitBuffer(repoPath, ['show', spec], { timeout: 20000, maxBytes: 6_000_000 })
+  if (r.code === -2) return { text: '', binary: false, note: '文件过大，无法内联查看' }
+  if (r.code !== 0) {
+    if (/does not exist|exists on disk, but not in|invalid object name/i.test(r.stderr)) {
+      return { text: '', binary: false, note: '该提交中不存在这个文件（可能已被删除或重命名）' }
+    }
+    throw new Error(errLine({ code: r.code, stdout: '', stderr: r.stderr }, '读取文件失败'))
+  }
+  if (r.stdout.subarray(0, 8000).includes(0)) return { text: '', binary: true }
+  return { text: r.stdout.toString('utf8'), binary: false }
+}
+
+const BLAME_MAX_LINES = 5000
+
+/** 逐行归属：哪一行最后由谁在哪个提交中改动 */
+export async function blameFile(repoPath: string, path: string): Promise<BlameData> {
+  const tracked = await runGit(repoPath, ['ls-files', '--error-unmatch', '--', path], { timeout: 8000, literal: true })
+  const hasHead = await revParseOk(repoPath, 'HEAD')
+  if (tracked.code !== 0 || !hasHead) return { lines: [], total: 0, truncated: false, untracked: true }
+  const r = await runGit(repoPath, ['blame', '--line-porcelain', '--', path], { timeout: 30000, literal: true })
+  if (r.code !== 0) throw new Error(errLine(r, '读取归属信息失败'))
+  const meta = new Map<string, { author: string; date: string; summary: string }>()
+  const lines: BlameLine[] = []
+  let total = 0
+  const rawLines = r.stdout.split(/\r?\n/)
+  let i = 0
+  while (i < rawLines.length) {
+    const head = rawLines[i]
+    const m = head.match(/^([0-9a-f]{40}) \d+ (\d+)(?: \d+)?$/)
+    if (!m) {
+      i++
+      continue
+    }
+    const hash = m[1]
+    const lineNo = parseInt(m[2], 10)
+    i++
+    let author = ''
+    let ts = 0
+    let summary = ''
+    let text = ''
+    while (i < rawLines.length) {
+      const l = rawLines[i]
+      if (l.startsWith('\t')) {
+        text = l.slice(1)
+        i++
+        break
+      }
+      if (l.startsWith('author ')) author = l.slice(7)
+      else if (l.startsWith('author-time ')) ts = parseInt(l.slice(12), 10) || 0
+      else if (l.startsWith('summary ')) summary = l.slice(8)
+      i++
+    }
+    total++
+    if (lines.length >= BLAME_MAX_LINES) continue
+    const uncommitted = /^0+$/.test(hash)
+    let info = meta.get(hash)
+    if (!info) {
+      info = {
+        author: uncommitted ? '未提交' : author || '未知',
+        date: uncommitted ? '' : ts ? new Date(ts * 1000).toISOString() : '',
+        summary: uncommitted ? '本地尚未提交的改动' : summary
+      }
+      meta.set(hash, info)
+    }
+    lines.push({
+      line: lineNo,
+      hash: uncommitted ? '' : hash,
+      shortHash: hash.slice(0, 7),
+      author: info.author,
+      date: info.date,
+      summary: info.summary,
+      text,
+      uncommitted
+    })
+  }
+  return { lines, total, truncated: total > lines.length }
 }

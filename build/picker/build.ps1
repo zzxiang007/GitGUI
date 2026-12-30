@@ -5,8 +5,8 @@ $root = Split-Path -Parent (Split-Path -Parent $here)
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "找不到 csc.exe：$csc" }
 
-$src = Join-Path $here 'GitGuiPicker.cs'
-$out = Join-Path $here 'GitGuiPicker.exe'
+$src = Join-Path $here 'GitGUIPicker.cs'
+$out = Join-Path $here 'GitGUIPicker.exe'
 $icon = Join-Path $root 'build\icon.ico'
 
 & $csc /nologo /target:winexe /optimize+ /platform:x64 "/win32icon:$icon" `

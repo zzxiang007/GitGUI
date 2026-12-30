@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { CommitSummary, DiffResult } from '@shared/types'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import type { BlameData, BlameLine, CommitSummary, DiffResult } from '@shared/types'
 import { errText, state, toast } from '../store'
+import { translateError } from '../errors'
 import { splitTypePrefix, typeStyle } from '../commitTypes'
 import { avatarInitial, avatarStyle } from '../avatar'
 import Icon from './Icon.vue'
 import FileIcon from './FileIcon.vue'
 import DiffView from './DiffView.vue'
 import DiffToolbar from './DiffToolbar.vue'
+import FileContentView from './FileContentView.vue'
 
 interface DirNode {
   name: string
@@ -46,6 +48,137 @@ const diffNav = ref({ count: 0, index: -1 })
 
 function onDiffNav(v: { count: number; index: number }): void {
   diffNav.value = v
+}
+
+// ---------- 逐行归属（blame） ----------
+const BL_ROW_H = 28
+const midMode = ref<'history' | 'blame'>('history')
+const blame = ref<BlameData | null>(null)
+const blameLoading = ref(false)
+const blameError = ref('')
+const blBody = ref<HTMLElement | null>(null)
+const blScrollTop = ref(0)
+const blViewH = ref(520)
+let blameSeq = 0
+
+const BL_TINTS = [
+  'rgba(0, 113, 227, 0.55)',
+  'rgba(36, 138, 61, 0.55)',
+  'rgba(178, 80, 0, 0.5)',
+  'rgba(120, 90, 200, 0.5)',
+  'rgba(0, 150, 150, 0.5)',
+  'rgba(200, 80, 110, 0.45)'
+]
+
+function tintOf(ln: BlameLine): string {
+  if (ln.uncommitted) return 'rgba(178, 80, 0, 0.85)'
+  let h = 0
+  for (let i = 0; i < ln.shortHash.length; i++) h = (h * 31 + ln.shortHash.charCodeAt(i)) >>> 0
+  return BL_TINTS[h % BL_TINTS.length]
+}
+
+const blVisible = computed(() => {
+  const all = blame.value?.lines ?? []
+  if (!all.length) return []
+  const start = Math.max(0, Math.floor(blScrollTop.value / BL_ROW_H) - 10)
+  const end = Math.min(all.length, Math.ceil((blScrollTop.value + blViewH.value) / BL_ROW_H) + 10)
+  return all.slice(start, end).map((ln, i) => ({ ln, top: (start + i) * BL_ROW_H }))
+})
+
+function measureBlame(): void {
+  if (blBody.value) blViewH.value = blBody.value.clientHeight
+}
+
+function onBlameScroll(e: Event): void {
+  blScrollTop.value = (e.target as HTMLElement).scrollTop
+}
+
+function fmtBlameDate(iso: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+function blameTitle(ln: BlameLine): string {
+  const who = ln.uncommitted ? '尚未提交的本地改动' : `${ln.author} · ${fmtDate(ln.date)}\n${ln.summary}`
+  return `${who}`
+}
+
+async function loadBlame(path: string): Promise<void> {
+  const seq = ++blameSeq
+  blameLoading.value = true
+  blameError.value = ''
+  try {
+    const data = await window.api.blameFile(path)
+    if (seq !== blameSeq) return
+    blame.value = data
+    blScrollTop.value = 0
+    if (blBody.value) blBody.value.scrollTop = 0
+    void nextTick(measureBlame)
+  } catch (e) {
+    if (seq !== blameSeq) return
+    blame.value = null
+    blameError.value = translateError(errText(e))
+  } finally {
+    if (seq === blameSeq) blameLoading.value = false
+  }
+}
+
+function setMidMode(m: 'history' | 'blame'): void {
+  if (midMode.value === m) return
+  resetFull()
+  midMode.value = m
+  if (m === 'blame' && state.explorerPath) {
+    blame.value = null
+    void nextTick(measureBlame)
+    void loadBlame(state.explorerPath)
+  }
+}
+
+function clickBlame(ln: BlameLine): void {
+  const p = state.explorerPath
+  if (!p || !ln.hash) return
+  resetFull()
+  midMode.value = 'history'
+  if (selectedHash.value !== ln.hash) selectedHash.value = ln.hash
+  void loadCommitDiff(ln.hash, p)
+}
+
+// ---------- 完整文件（历史版本原文） ----------
+const fullMode = ref(false)
+const fullData = ref<DiffResult | null>(null)
+const fullLoading = ref(false)
+let fullSeq = 0
+
+function resetFull(): void {
+  fullSeq++
+  fullMode.value = false
+  fullData.value = null
+  fullLoading.value = false
+}
+
+async function toggleFull(): Promise<void> {
+  const c = selectedCommit.value
+  const p = state.explorerPath
+  if (!c || !p) return
+  if (fullMode.value) {
+    fullMode.value = false
+    return
+  }
+  fullMode.value = true
+  const seq = ++fullSeq
+  fullLoading.value = true
+  fullData.value = null
+  try {
+    const res = await window.api.fileAtCommit(c.hash, p)
+    if (seq === fullSeq) fullData.value = res
+  } catch (e) {
+    if (seq === fullSeq) fullData.value = { text: '', binary: false, note: translateError(errText(e)) }
+  } finally {
+    if (seq === fullSeq) fullLoading.value = false
+  }
 }
 
 const isSearching = computed(() => query.value.trim().length > 0)
@@ -222,6 +355,11 @@ function clearDataForRepo(): void {
   filesError.value = ''
   commitsCache.clear()
   diffCache.clear()
+  blameSeq++
+  blame.value = null
+  blameError.value = ''
+  blameLoading.value = false
+  resetFull()
 }
 
 async function loadCommitDiff(hash: string, path: string): Promise<void> {
@@ -255,7 +393,7 @@ async function loadCommitDiff(hash: string, path: string): Promise<void> {
     diffText.value = ''
     diffBinary.value = false
     diffNote.value = ''
-    diffError.value = errText(e)
+    diffError.value = translateError(errText(e))
   }
 }
 
@@ -296,7 +434,7 @@ async function loadFileHistory(path: string): Promise<void> {
   } catch (e) {
     if (seq !== historySeq) return
     historyLoading.value = false
-    commitsError.value = errText(e)
+    commitsError.value = translateError(errText(e))
   }
 }
 
@@ -358,7 +496,7 @@ async function loadTree(): Promise<void> {
     }
   } catch (e) {
     if (seq !== filesSeq) return
-    filesError.value = errText(e)
+    filesError.value = translateError(errText(e))
   } finally {
     if (seq === filesSeq) filesLoading.value = false
   }
@@ -372,7 +510,19 @@ function selectHash(hash: string): void {
 
 watch(selectedHash, () => {
   diffNav.value = { count: 0, index: -1 }
+  resetFull()
 })
+
+watch(
+  () => [selectedPath.value, state.fsRev] as const,
+  ([p]) => {
+    resetFull()
+    if (midMode.value === 'blame' && p) {
+      blame.value = null
+      void loadBlame(p)
+    }
+  }
+)
 
 watch(
   () => [state.status?.path ?? '', state.status?.head ?? '', state.fsRev] as const,
@@ -390,14 +540,36 @@ watch(
   }
 )
 
+watch(
+  () => state.explorerStart,
+  (s) => {
+    if (s !== 'blame') return
+    state.explorerStart = ''
+    if (midMode.value !== 'blame') {
+      midMode.value = 'blame'
+      const p = state.explorerPath
+      if (p) {
+        blame.value = null
+        void nextTick(measureBlame)
+        void loadBlame(p)
+      }
+    }
+  },
+  { immediate: true }
+)
+
 onMounted(() => {
+  window.addEventListener('resize', measureBlame)
   if (state.view === 'explorer' && state.status) void loadTree()
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', measureBlame)
   filesSeq++
   historySeq++
   diffSeq++
+  blameSeq++
+  fullSeq++
 })
 </script>
 
@@ -442,8 +614,17 @@ onBeforeUnmount(() => {
 
     <section class="ex-mid">
       <div class="ex-col-head">
-        <span class="ex-col-title">文件历史</span>
-        <span v-if="commits.length" class="ex-col-count">{{ commits.length }}</span>
+        <div class="seg ex-seg">
+          <button type="button" :class="{ on: midMode === 'history' }" title="按提交查看这个文件的历次改动" @click="setMidMode('history')">
+            历史
+          </button>
+          <button type="button" :class="{ on: midMode === 'blame' }" title="逐行查看最后是谁改的" @click="setMidMode('blame')">
+            归属
+          </button>
+        </div>
+        <span class="spacer"></span>
+        <span v-if="midMode === 'history' && commits.length" class="ex-col-count">{{ commits.length }} 次提交</span>
+        <span v-else-if="midMode === 'blame' && blame && !blame.untracked" class="ex-col-count">{{ blame.lines.length }} 行</span>
       </div>
       <div class="ex-commits">
         <template v-if="selectedPath && commits.length">
@@ -475,16 +656,65 @@ onBeforeUnmount(() => {
     </section>
 
     <section class="ex-diff">
-      <template v-if="selectedPath">
+      <template v-if="selectedPath && midMode === 'blame'">
+        <div class="ex-blame">
+          <div class="ex-bl-head">
+            <FileIcon :name="splitFile(selectedPath).name" :size="18" />
+            <span class="ex-bl-path" :title="selectedPath">{{ selectedPath }}</span>
+            <span class="spacer"></span>
+            <span class="ex-bl-tip">点击一行查看那次提交的改动</span>
+          </div>
+          <div v-if="blameLoading" class="ex-empty">
+            <span class="spinner"></span><span>正在分析逐行归属…</span>
+          </div>
+          <div v-else-if="blameError" class="ex-empty">{{ blameError }}</div>
+          <div v-else-if="blame?.untracked" class="ex-empty">该文件还没有被 Git 跟踪，暂无归属信息</div>
+          <div v-else-if="blame && !blame.lines.length" class="ex-empty">空文件，没有可显示的内容</div>
+          <div v-else-if="blame" ref="blBody" class="bl-body" @scroll.passive="onBlameScroll">
+            <div class="bl-canvas" :style="{ height: blame.lines.length * BL_ROW_H + 'px' }">
+              <button
+                v-for="r in blVisible"
+                :key="r.ln.line"
+                type="button"
+                class="bl-row"
+                :class="{ un: r.ln.uncommitted }"
+                :style="{ top: r.top + 'px', '--bl-tint': tintOf(r.ln) }"
+                :title="blameTitle(r.ln)"
+                @click="clickBlame(r.ln)"
+              >
+                <span class="bl-no">{{ r.ln.line }}</span>
+                <span class="bl-code">{{ r.ln.text || ' ' }}</span>
+                <span class="bl-author">
+                  <span class="bl-avatar" :style="avatarStyle(r.ln.author)">{{ avatarInitial(r.ln.author) }}</span>
+                  <span class="bl-author-name">{{ r.ln.author }}</span>
+                </span>
+                <span class="bl-date">{{ fmtBlameDate(r.ln.date) }}</span>
+                <span class="bl-hash">{{ r.ln.uncommitted ? '未提交' : r.ln.shortHash }}</span>
+              </button>
+            </div>
+          </div>
+          <div v-if="blame && blame.truncated" class="bl-trunc">文件较大，仅显示前 {{ blame.lines.length }} 行</div>
+        </div>
+      </template>
+      <template v-else-if="selectedPath">
         <DiffToolbar
           :path="selectedPath"
-          :nav="diffNav"
+          :nav="fullMode ? { count: 0, index: -1 } : diffNav"
           :mode="state.diffMode"
           @prev="diffRef?.prevChange()"
           @next="diffRef?.nextChange()"
           @open="openExplorerFile"
         >
           <span v-if="commits.length" class="ex-count">{{ commits.length }} 次提交</span>
+          <button
+            v-if="selectedCommit"
+            class="fv-btn"
+            :class="{ on: fullMode }"
+            :title="fullMode ? '回到改动对比' : '查看这次提交里该文件的完整内容'"
+            @click="toggleFull"
+          >
+            {{ fullMode ? '看差异' : '完整文件' }}
+          </button>
         </DiffToolbar>
         <template v-if="selectedCommit">
           <div class="ex-commit-head">
@@ -503,7 +733,14 @@ onBeforeUnmount(() => {
               <span v-if="diffStats.deletions" class="ex-del">−{{ diffStats.deletions }}</span>
             </div>
           </div>
-          <div v-if="diffError" class="ex-empty">{{ diffError }}</div>
+          <FileContentView
+            v-if="fullMode"
+            :text="fullData?.text ?? ''"
+            :binary="fullData?.binary"
+            :note="fullData?.note"
+            :loading="fullLoading"
+          />
+          <div v-else-if="diffError" class="ex-empty">{{ diffError }}</div>
           <DiffView
             v-else
             ref="diffRef"
@@ -926,5 +1163,190 @@ onBeforeUnmount(() => {
   color: var(--ink-3);
   font-size: 12.5px;
   line-height: 1.6;
+}
+
+.ex-seg button {
+  width: auto;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* ---------- 逐行归属 ---------- */
+
+.ex-blame {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+
+.ex-bl-head {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.ex-bl-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ex-bl-tip {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+.bl-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.bl-canvas {
+  position: relative;
+  width: 100%;
+  min-width: 480px;
+}
+
+.bl-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background 0.08s ease;
+}
+
+.bl-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--bl-tint);
+}
+
+.bl-row:hover {
+  background: rgba(0, 0, 0, 0.035);
+}
+
+.bl-row:active {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.bl-row.un {
+  background: rgba(178, 80, 0, 0.04);
+}
+
+.bl-no {
+  flex: none;
+  width: 46px;
+  padding-right: 8px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-ligatures: none;
+}
+
+.bl-row.un .bl-code {
+  color: var(--ink-2);
+}
+
+.bl-author {
+  flex: none;
+  width: 96px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.bl-avatar {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.bl-author-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bl-date {
+  flex: none;
+  width: 72px;
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-hash {
+  flex: none;
+  width: 52px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.bl-row.un .bl-hash {
+  font-family: var(--font);
+  color: var(--amber);
+}
+
+.bl-trunc {
+  flex: none;
+  padding: 7px 16px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  border-top: 1px solid var(--line-soft);
+  background: #fff;
 }
 </style>

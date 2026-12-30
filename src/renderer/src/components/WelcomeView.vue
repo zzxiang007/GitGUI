@@ -9,7 +9,7 @@ import Icon from './Icon.vue'
       <div class="w-left-inner">
         <div class="w-brand">
           <span class="w-mark"><Icon name="branch" :size="30" :stroke="1.9" /></span>
-          <span class="w-word">gitGUI</span>
+          <span class="w-word">GitGUI</span>
         </div>
         <div class="w-actions">
           <button class="w-action" @click="openRepoDialog">

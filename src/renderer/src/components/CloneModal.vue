@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { state, applyOpen, errText, openFolderPicker } from '../store'
+import { state, applyOpen, errText, openFolderPicker, suggestMasterCleanupAfterClone } from '../store'
+import { translateError } from '../errors'
 import Icon from './Icon.vue'
 
 const url = ref('')
@@ -23,14 +24,15 @@ async function submit(): Promise<void> {
   try {
     const res = await window.api.cloneRepo(url.value, state.cloneDir)
     if (!res.ok || !res.status) {
-      err.value = res.error || '克隆失败'
+      err.value = translateError(res.error || '克隆失败')
       return
     }
     state.recent = res.recent || state.recent
     state.cloneModal = false
     await applyOpen(res.status)
+    void suggestMasterCleanupAfterClone()
   } catch (e) {
-    err.value = errText(e)
+    err.value = translateError(errText(e))
   } finally {
     busy.value = false
   }

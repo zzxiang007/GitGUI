@@ -18,10 +18,13 @@ import type {
   ViewName,
   UpdateState
 } from '@shared/types'
+import { translateError } from './errors'
 
 export interface ToastMsg {
   msg: string
   err?: boolean
+  /** 原始报错（翻译后与原文不同时保留，供展开查看） */
+  raw?: string
 }
 
 export interface FileRow {
@@ -101,6 +104,8 @@ export const state = reactive({
   confirmReq: null as ConfirmRequest | null,
   refsTab: 'local' as 'local' | 'remote',
   remoteBranches: [] as RemoteBranchInfo[],
+  compare: null as { base: string; head: string } | null,
+  explorerStart: '' as '' | 'blame',
   historyPath: null as string | null,
   explorerPath: null as string | null,
   fsRev: 0,
@@ -141,14 +146,20 @@ export function answerConfirm(key: string | null, value?: string): void {
 let toastTimer: number | undefined
 
 export function toast(msg: string, err = false): void {
-  state.toast = { msg, err }
+  const friendly = err ? translateError(msg) : msg
+  state.toast = { msg: friendly, err, raw: err && friendly !== msg ? msg : undefined }
   if (toastTimer) window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(
     () => {
       state.toast = null
     },
-    err ? 5000 : 2200
+    err ? 8000 : 2200
   )
+}
+
+/** 展开错误原文时保持提示不自动消失 */
+export function pinToast(): void {
+  if (toastTimer) window.clearTimeout(toastTimer)
 }
 
 export function errText(e: unknown): string {
@@ -325,7 +336,16 @@ export async function boot(): Promise<void> {
     }
     if (data.open === 'branch') {
       state.branchMenu = true
-      await loadBranches()
+      await Promise.all([loadBranches(), loadRemoteRefs()])
+    } else if (data.open === 'compare') {
+      await Promise.all([loadBranches(), loadRemoteRefs()])
+      const cur = state.status?.branch ?? ''
+      const head = state.branches.find((b) => !b.current)?.name ?? state.remoteBranches[0]?.fullName ?? ''
+      if (head) openCompare(head)
+      else state.compare = { base: cur, head: cur }
+    } else if (data.open === 'blame') {
+      state.view = 'explorer'
+      state.explorerStart = 'blame'
     } else if (data.open === 'type') {
       state.commitTypeMenu = true
     } else if (data.open === 'more') {
@@ -401,6 +421,7 @@ export async function applyOpen(status: RepoStatus, resetView = true): Promise<v
   state.explorerPath = null
   state.refsTab = 'local'
   state.remoteBranches = []
+  state.compare = null
   state.statsOpen = false
   if (confirmResolve) {
     const r = confirmResolve
@@ -1898,6 +1919,81 @@ export async function doCheckoutRemote(fullName: string): Promise<void> {
   }
 }
 
+export function openCompare(head: string): void {
+  if (!state.status) return
+  state.compare = { base: state.status.branch || 'HEAD', head }
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  state.ctxMenu = null
+}
+
+export function closeCompare(): void {
+  state.compare = null
+}
+
+/** 分支菜单的一键整理：检出远端 master 为本地分支后删掉本地 main */
+export async function doSwitchToBranchAndDeleteLocal(remoteFull: string, localToDelete: string): Promise<void> {
+  if (state.busy) return
+  const short = remoteFull.slice(remoteFull.indexOf('/') + 1)
+  const ans = await askConfirm({
+    title: `切换到 ${short} 并删除本地 ${localToDelete}`,
+    message: `将检出 ${remoteFull} 为本地 ${short} 分支，然后删除本地 ${localToDelete} 分支。`,
+    detail: `只有 ${localToDelete} 里没有未合并的新提交时才能删除；不会影响远端分支。`,
+    actions: [
+      { key: 'cancel', text: '取消', style: 'ghost' },
+      { key: 'go', text: '切换并删除', style: 'primary' }
+    ]
+  })
+  if (ans?.key !== 'go') return
+  await switchAndDeleteLocal(remoteFull, localToDelete)
+}
+
+async function switchAndDeleteLocal(remoteFull: string, localToDelete: string): Promise<void> {
+  if (state.busy) return
+  const short = remoteFull.slice(remoteFull.indexOf('/') + 1)
+  state.busy = true
+  try {
+    const sw = await window.api.checkoutRemote(remoteFull)
+    if (!sw.ok) {
+      toast(sw.error || '切换分支失败', true)
+      return
+    }
+    const del = await window.api.deleteBranch(localToDelete)
+    state.branchMenu = false
+    await Promise.all([loadBranches(), loadRemoteRefs(), afterHeadChange()])
+    if (!del.ok) toast(`已切换到 ${short}，但没能删除 ${localToDelete}：${del.error || ''}`, true)
+    else toast(`已切换到 ${short}，并删除本地 ${localToDelete}`)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+/** 克隆完成后的延伸整理：停在 main、远端有 master 且本地没有 master 时，询问是否一步切走并删掉 main */
+export async function suggestMasterCleanupAfterClone(): Promise<void> {
+  const st = state.status
+  if (!st || st.branch !== 'main' || st.detached) return
+  await Promise.all([loadBranches(), loadRemoteRefs()])
+  if (state.status?.path !== st.path) return
+  if (state.branches.some((b) => b.name === 'master')) return
+  const remote =
+    state.remoteBranches.find((b) => b.remote === 'origin' && b.branch === 'master') ??
+    state.remoteBranches.find((b) => b.branch === 'master')
+  if (!remote) return
+  const ans = await askConfirm({
+    title: '切换到 master 并清理本地 main？',
+    message: `远端有 ${remote.fullName}，当前停在 main。可以一步检出 master 为本地分支，再删掉本地 main。`,
+    detail: '只有 main 里没有未合并的新提交时才会删除；不会影响远端分支。',
+    actions: [
+      { key: 'cancel', text: '先保持现状', style: 'ghost' },
+      { key: 'go', text: '切到 master 并删除 main', style: 'primary' }
+    ]
+  })
+  if (ans?.key === 'go') await switchAndDeleteLocal(remote.fullName, 'main')
+}
+
 const DEMO_CONFLICT: ConflictPayload = {
   phase: 'merge',
   localLabel: 'master',
@@ -1914,16 +2010,32 @@ const DEMO_CONFLICT: ConflictPayload = {
           remote:
             "const FORM_RULES = {\n  empName: [{ required: true, message: '请输入教师姓名', trigger: 'blur' }],\n  nativePlace: [{ required: true, message: '请选择籍贯', trigger: 'change' }]\n}",
           localMissing: false,
-          remoteMissing: false
+          remoteMissing: false,
+          localLine: 14,
+          remoteLine: 18
         },
         {
           local: "if (!base.value?.id) return\nawait saveBasicInfo(base.value.id, form)",
           remote:
             "if (!base.value?.id) {\n  message.warning('请先填写档案基础信息')\n  return\n}\nawait saveBasicInfo(base.value.id, form)",
+          base: "if (!base.value?.id) return\nawait saveBasicInfo(base.value.id, form)",
           localMissing: false,
-          remoteMissing: false
+          remoteMissing: false,
+          localLine: 42,
+          remoteLine: 47
         }
-      ]
+      ],
+      segments: [
+        { text: '<script setup lang="ts">' },
+        { text: '// 档案信息表单' },
+        { block: 0 },
+        { text: 'async function submit() {' },
+        { text: '  const form = base.value' },
+        { block: 1 },
+        { text: '}' },
+        { text: '</script>' }
+      ],
+      eol: '\n'
     },
     {
       path: 'src/api/archive.ts',

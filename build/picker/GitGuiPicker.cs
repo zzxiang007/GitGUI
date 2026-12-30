@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
-namespace GitGuiPicker
+namespace GitGUIPicker
 {
     internal static class Native
     {
@@ -482,7 +482,7 @@ namespace GitGuiPicker
         private void InitializeDirectory()
         {
             string dir = startDir.Trim().Trim('"');
-            if (dir.Length > 0 && dir.EndsWith("\\gitGUI", StringComparison.OrdinalIgnoreCase))
+            if (dir.Length > 0 && dir.EndsWith("\\GitGUI", StringComparison.OrdinalIgnoreCase))
             {
                 string parent = Path.GetDirectoryName(dir);
                 if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent)) dir = parent;
@@ -540,9 +540,9 @@ namespace GitGuiPicker
         private string ComputeFinalDest(string dir)
         {
             string trimmed = dir.TrimEnd('\\');
-            if (trimmed.Length == 2 && trimmed[1] == ':') return dir.TrimEnd('\\') + "\\gitGUI";
-            if (dir.EndsWith("\\gitGUI", StringComparison.OrdinalIgnoreCase)) return dir.TrimEnd('\\');
-            return Path.Combine(dir, "gitGUI");
+            if (trimmed.Length == 2 && trimmed[1] == ':') return dir.TrimEnd('\\') + "\\GitGUI";
+            if (dir.EndsWith("\\GitGUI", StringComparison.OrdinalIgnoreCase)) return dir.TrimEnd('\\');
+            return Path.Combine(dir, "GitGUI");
         }
 
         private void PopulateList()

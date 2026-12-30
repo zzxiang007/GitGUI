@@ -911,10 +911,60 @@ textarea::placeholder {
   background: rgba(255, 255, 255, 0.18);
 }
 
+.toast-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .toast-msg {
   min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.toast.expanded {
+  align-items: flex-start;
+  max-width: min(680px, 78vw);
+}
+
+.toast.expanded .toast-ico {
+  margin-top: 2px;
+}
+
+.toast-raw {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+.toast-more {
+  flex: none;
+  align-self: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.toast-more:hover {
+  background: rgba(255, 255, 255, 0.26);
 }
 
 /* ---------- popovers anchored in top bar ---------- */
@@ -1450,4 +1500,35 @@ textarea::placeholder {
     margin: 0 auto;
     padding-bottom: 48px;
   }
+}
+
+/* 通用小切换按钮：完整文件 / 看差异 */
+.fv-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.fv-btn:hover:not(:disabled) {
+  border-color: rgba(var(--blue-rgb), 0.4);
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.fv-btn.on {
+  border-color: rgba(var(--blue-rgb), 0.45);
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.fv-btn:disabled {
+  opacity: 0.45;
 }

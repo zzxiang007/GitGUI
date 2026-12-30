@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as s from './store'
 import { state } from './store'
 import Icon from './components/Icon.vue'
@@ -11,11 +11,25 @@ import BranchMenu from './components/BranchMenu.vue'
 import CloneModal from './components/CloneModal.vue'
 import FolderPickerModal from './components/FolderPickerModal.vue'
 import ConflictModal from './components/ConflictModal.vue'
+import CompareModal from './components/CompareModal.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 import StatsView from './components/StatsView.vue'
 
 const root = ref<HTMLElement | null>(null)
 const windowFocused = ref(true)
+
+const toastExpanded = ref(false)
+watch(
+  () => state.toast,
+  () => {
+    toastExpanded.value = false
+  }
+)
+
+function toggleToastRaw(): void {
+  toastExpanded.value = !toastExpanded.value
+  if (toastExpanded.value) s.pinToast()
+}
 
 function onWinBlur(): void {
   windowFocused.value = false
@@ -129,6 +143,10 @@ async function copyPath(): Promise<void> {
 
 function onKey(e: KeyboardEvent): void {
   if (state.confirmReq) return
+  if (state.compare) {
+    if (e.key === 'Escape') s.closeCompare()
+    return
+  }
   if (state.statsOpen) {
     if (e.key === 'Escape') s.closeStatsModal()
     return
@@ -233,7 +251,7 @@ onBeforeUnmount(() => {
       <header class="topbar">
         <div class="tb-left">
           <span class="mark"><Icon name="branch" :size="14" :stroke="2" /></span>
-          <span class="repo-name plain">gitGUI</span>
+          <span class="repo-name plain">GitGUI</span>
         </div>
         <div class="tb-center"></div>
         <div class="tb-right">
@@ -363,6 +381,7 @@ onBeforeUnmount(() => {
     <CloneModal v-if="state.cloneModal" />
     <FolderPickerModal v-if="state.folderPickerTarget" />
     <ConflictModal v-if="state.conflictPayload" />
+    <CompareModal v-if="state.compare" />
     <ConfirmModal v-if="state.confirmReq" />
     <StatsView v-if="state.statsOpen" />
 
@@ -394,11 +413,27 @@ onBeforeUnmount(() => {
       <button v-if="ctxRows.length === 1" class="menu-item" @click="revealFile">在资源管理器中显示</button>
     </div>
 
-    <div v-if="state.toast" class="toast" :class="{ err: state.toast.err }" role="status">
+    <div
+      v-if="state.toast"
+      class="toast"
+      :class="{ err: state.toast.err, expanded: toastExpanded }"
+      role="status"
+    >
       <span class="toast-ico">
         <Icon :name="state.toast.err ? 'x' : 'check'" :size="11" :stroke="2.6" />
       </span>
-      <span class="toast-msg">{{ state.toast.msg }}</span>
+      <div class="toast-main">
+        <span class="toast-msg">{{ state.toast.msg }}</span>
+        <pre v-if="toastExpanded && state.toast.raw" class="toast-raw">{{ state.toast.raw }}</pre>
+      </div>
+      <button
+        v-if="state.toast.raw"
+        class="toast-more"
+        :title="toastExpanded ? '收起原始报错' : '查看原始报错（展开后不自动消失）'"
+        @click="toggleToastRaw"
+      >
+        {{ toastExpanded ? '收起' : '原文' }}
+      </button>
     </div>
   </div>
 </template>

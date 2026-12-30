@@ -1,8 +1,8 @@
-; gitGUI 自定义 NSIS 安装程序：极简白底桌面风格，随包 HarmonyOS Sans SC 字体
+; GitGUI 自定义 NSIS 安装程序：极简白底桌面风格，随包 HarmonyOS Sans SC 字体
 Unicode true
 ManifestDPIAware true
-Caption "gitGUI 安装"
-UninstallCaption "卸载 gitGUI"
+Caption "GitGUI 安装"
+UninstallCaption "卸载 GitGUI"
 Icon "${MUI_ICON}"
 UninstallIcon "${MUI_UNICON}"
 
@@ -118,7 +118,7 @@ Function .onInit
   Call InitVisualStyle
 
   ${IfNot} ${UAC_IsInnerInstance}
-    Delete "$TEMP\gitgui-setup-state.ini"
+    Delete "$TEMP\GitGUI-setup-state.ini"
     !insertmacro check64BitAndSetRegView
     !insertmacro ALLOW_ONLY_ONE_INSTALLER_INSTANCE
   ${EndIf}
@@ -128,24 +128,24 @@ Function .onInit
   StrCpy $autoInstall "0"
   ${If} ${UAC_IsInnerInstance}
   ${AndIf} ${UAC_IsAdmin}
-    ReadINIStr $0 "$TEMP\gitgui-setup-state.ini" state mode
-    ReadINIStr $1 "$TEMP\gitgui-setup-state.ini" state dir
+    ReadINIStr $0 "$TEMP\GitGUI-setup-state.ini" state mode
+    ReadINIStr $1 "$TEMP\GitGUI-setup-state.ini" state dir
     ${If} $0 == "all"
       StrCpy $installMode all
       SetShellVarContext all
       StrCpy $INSTDIR $1
       StrCpy $autoInstall "1"
-      Delete "$TEMP\gitgui-setup-state.ini"
+      Delete "$TEMP\GitGUI-setup-state.ini"
     ${EndIf}
   ${EndIf}
 FunctionEnd
 
 Function InitVisualStyle
   InitPluginsDir
-  File /oname=$PLUGINSDIR\gitgui.manifest "${BUILD_RESOURCES_DIR}\installer.manifest"
+  File /oname=$PLUGINSDIR\GitGUI.manifest "${BUILD_RESOURCES_DIR}\installer.manifest"
   System::Alloc 32
   Pop $0
-  System::Call '*$0(i 32, i 0, w "$PLUGINSDIR\gitgui.manifest", i 0, i 0, i 0, i 0, i 0, i 0)'
+  System::Call '*$0(i 32, i 0, w "$PLUGINSDIR\GitGUI.manifest", i 0, i 0, i 0, i 0, i 0, i 0)'
   System::Call 'kernel32::CreateActCtxW(p $0)p.r1'
   System::Call 'kernel32::ActivateActCtx(p r1, *p .r2)i'
 FunctionEnd
@@ -205,13 +205,13 @@ Function nsInstallPagePre
   File /oname=$PLUGINSDIR\btn-change.bmp "${BUILD_RESOURCES_DIR}\btn-change.bmp"
   File /oname=$PLUGINSDIR\btn-primary-install.bmp "${BUILD_RESOURCES_DIR}\btn-primary-install.bmp"
   File /oname=$PLUGINSDIR\btn-secondary-cancel.bmp "${BUILD_RESOURCES_DIR}\btn-secondary-cancel.bmp"
-  File /oname=$PLUGINSDIR\gitgui-picker.exe "${BUILD_RESOURCES_DIR}\picker\GitGuiPicker.exe"
+  File /oname=$PLUGINSDIR\GitGUIPicker.exe "${BUILD_RESOURCES_DIR}\picker\GitGUIPicker.exe"
 
   nsDialogs::Create 1018
   Pop $dlgPage
   Call LayoutWindow
   Call PositionPageFull
-  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "gitGUI 安装")i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "GitGUI 安装")i'
 
   !insertmacro ADD_BMP_RAW $hBg installer-install.bmp 0 0 640 440
 
@@ -247,13 +247,13 @@ FunctionEnd
 Function OnBrowseClick
   InitPluginsDir
   File /oname=$PLUGINSDIR\HarmonyOS-Sans-SC-Bold.ttf "${BUILD_RESOURCES_DIR}\fonts\HarmonyOS-Sans-SC-Bold.ttf"
-  Delete "$TEMP\gitgui-picker-result.txt"
-  ExecWait '"$PLUGINSDIR\gitgui-picker.exe" --owner "$HWNDPARENT" --dir "$chosenDir" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Regular.ttf" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Medium.ttf" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Bold.ttf" --out "$TEMP\gitgui-picker-result.txt"' $0
-  IfFileExists "$TEMP\gitgui-picker-result.txt" pickerResult
+  Delete "$TEMP\GitGUI-picker-result.txt"
+  ExecWait '"$PLUGINSDIR\GitGUIPicker.exe" --owner "$HWNDPARENT" --dir "$chosenDir" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Regular.ttf" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Medium.ttf" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Bold.ttf" --out "$TEMP\GitGUI-picker-result.txt"' $0
+  IfFileExists "$TEMP\GitGUI-picker-result.txt" pickerResult
   Goto pickerDone
 pickerResult:
   ClearErrors
-  FileOpen $1 "$TEMP\gitgui-picker-result.txt" r
+  FileOpen $1 "$TEMP\GitGUI-picker-result.txt" r
   ${IfNot} ${Errors}
     FileReadUTF16LE $1 $2
     FileClose $1
@@ -262,7 +262,7 @@ pickerResult:
       Call UpdateInstallPathText
     ${EndIf}
   ${EndIf}
-  Delete "$TEMP\gitgui-picker-result.txt"
+  Delete "$TEMP\GitGUI-picker-result.txt"
 pickerDone:
 FunctionEnd
 
@@ -284,8 +284,8 @@ Function nsInstallPageLeave
   ${EndIf}
 
   ${IfNot} ${UAC_IsAdmin}
-    WriteINIStr "$TEMP\gitgui-setup-state.ini" state mode "all"
-    WriteINIStr "$TEMP\gitgui-setup-state.ini" state dir "$INSTDIR"
+    WriteINIStr "$TEMP\GitGUI-setup-state.ini" state mode "all"
+    WriteINIStr "$TEMP\GitGUI-setup-state.ini" state dir "$INSTDIR"
     ShowWindow $HWNDPARENT ${SW_HIDE}
     !insertmacro UAC_RunElevated
     ${Switch} $0
@@ -295,7 +295,7 @@ Function nsInstallPageLeave
         ${EndIf}
         ${If} $1 = 3
         ${OrIf} $2 = 0x666666
-          MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "需要管理员权限才能安装 gitGUI。"
+          MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "需要管理员权限才能安装 GitGUI。"
         ${EndIf}
         ${Break}
       ${Case} 1223
@@ -318,7 +318,7 @@ FunctionEnd
 
 Function nsInstFilesShow
   System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
-  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "gitGUI 安装")i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "GitGUI 安装")i'
 FunctionEnd
 
 Function nsInstFilesLeave
@@ -401,7 +401,7 @@ Function nsFinishPagePre
   Pop $dlgPage
   Call LayoutWindow
   Call PositionPageFull
-  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "gitGUI 安装")i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "GitGUI 安装")i'
 
   !insertmacro ADD_BMP_RAW $hBg installer-finish.bmp 0 0 640 440
 
@@ -455,7 +455,7 @@ Function un.checkAppRunning
   nsExec::Exec `"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${APP_EXECUTABLE_FILENAME}\""`
   Pop $0
   ${If} $0 == 0
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "gitGUI 正在运行，是否关闭后继续？" /SD IDOK IDOK unKillApp
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "GitGUI 正在运行，是否关闭后继续？" /SD IDOK IDOK unKillApp
     Quit
     unKillApp:
     nsExec::Exec `taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" /FI "PID ne $pid"`
@@ -529,7 +529,7 @@ Function un.nsUnPagePre
         ${EndIf}
         ${If} $1 = 3
         ${OrIf} $2 = 0x666666
-          MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "需要管理员权限才能卸载 gitGUI。"
+          MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "需要管理员权限才能卸载 GitGUI。"
         ${EndIf}
         ${Break}
       ${Case} 1223
@@ -551,7 +551,7 @@ Function un.nsUnPagePre
   Pop $dlgPage
   Call un.LayoutWindow
   System::Call 'user32::SetWindowPos(p $dlgPage, p 0, i 0, i 0, i $cw, i $ch, i 0x14)i'
-  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "卸载 gitGUI")i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "卸载 GitGUI")i'
 
   !insertmacro ADD_BMP_RAW $hBg installer-uninstall.bmp 0 0 640 440
   !insertmacro ADD_BMP $hBtnCancel btn-secondary-cancel.bmp 226 384 88 32
@@ -592,7 +592,7 @@ Function un.nsUnDonePre
   Pop $dlgPage
   Call un.LayoutWindow
   System::Call 'user32::SetWindowPos(p $dlgPage, p 0, i 0, i 0, i $cw, i $ch, i 0x14)i'
-  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "卸载 gitGUI")i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "卸载 GitGUI")i'
 
   !insertmacro ADD_BMP_RAW $hBg installer-uninstalled.bmp 0 0 640 440
   !insertmacro ADD_BMP $hBtnDone btn-primary-done.bmp 276 384 88 32

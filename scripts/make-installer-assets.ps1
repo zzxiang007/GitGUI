@@ -184,7 +184,7 @@ function New-CheckBitmap([string]$Name, [bool]$Checked) {
   $w = 360; $h = 48
   $cv = New-Canvas $w $h $C.White
   $g = $cv.G
-  $label = '立即启动 gitGUI'
+  $label = '立即启动 GitGUI'
   $textW = Measure-Text $label 'Regular' 9.5
   $contentW = 32 + 12 + $textW
   $sx = [int][Math]::Round(($w - $contentW) / 2)
@@ -223,7 +223,7 @@ New-CheckBitmap 'check-off.bmp' $false | Out-Null
 # ---------- 1) 安装页 ----------
 $cv = New-Page 96
 $g = $cv.G
-Draw-Text $g 'gitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
+Draw-Text $g 'GitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
 Draw-Text $g "版本 $Version" 'Regular' 9 $C.Ink3 140 404 1000 40 'Center' 'Center'
 Save-Bmp $cv.Bmp 'installer-install.bmp' | Out-Null
 Paste-Bmp $g 'btn-change.bmp' 536 548 208 48
@@ -245,7 +245,7 @@ $g.Dispose(); $cv.Bmp.Dispose()
 # ---------- 4) 卸载确认页 ----------
 $cv = New-Page 96
 $g = $cv.G
-Draw-Text $g '卸载 gitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
+Draw-Text $g '卸载 GitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
 Draw-Text $g '将移除程序与快捷方式，仓库与 Git 配置不受影响。' 'Regular' 9.5 $C.Ink3 140 402 1000 44 'Center' 'Center'
 Save-Bmp $cv.Bmp 'installer-uninstall.bmp' | Out-Null
 Paste-Bmp $g 'btn-secondary-cancel.bmp' 452 768 176 64
@@ -256,7 +256,7 @@ $g.Dispose(); $cv.Bmp.Dispose()
 # ---------- 5) 卸载完成页 ----------
 $cv = New-Page 96
 $g = $cv.G
-Draw-Text $g '已卸载 gitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
+Draw-Text $g '已卸载 GitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
 Save-Bmp $cv.Bmp 'installer-uninstalled.bmp' | Out-Null
 Paste-Bmp $g 'btn-primary-done.bmp' 552 768 176 64
 Save-Preview $cv.Bmp 'installer-preview-uninstalled.png' | Out-Null
