@@ -18,5 +18,5 @@
       "@shared/*": ["src/shared/*"]
     }
   },
-  "include": ["electron.vite.config.ts", "src/**/*.ts", "src/**/*.vue", "src/**/*.d.ts"]
+  "include": ["vite.config.ts", "src/renderer/**/*.ts", "src/renderer/**/*.vue", "src/renderer/**/*.d.ts", "src/shared/**/*.ts"]
 }

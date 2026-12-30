@@ -27,8 +27,9 @@ export function binaryPreviewKind(path: string): BinaryPreviewKind {
 }
 
 export function binaryPreviewUrl(src: BinarySource): string {
+  const base = '__TAURI_INTERNALS__' in window ? 'http://gitgui.localhost/media' : 'gitgui://media'
   if (src.hash) {
-    return `gitgui://media/commit/${encodeURIComponent(src.hash)}/${encodeURIComponent(src.path)}`
+    return `${base}/commit/${encodeURIComponent(src.hash)}/${encodeURIComponent(src.path)}`
   }
-  return `gitgui://media/work/${encodeURIComponent(src.path)}?staged=${src.staged ? 1 : 0}`
+  return `${base}/work/${encodeURIComponent(src.path)}?staged=${src.staged ? 1 : 0}`
 }
