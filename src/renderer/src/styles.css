@@ -1377,6 +1377,8 @@ textarea::placeholder {
 
 .topbar.menu-open {
   z-index: 70;
+  /* 菜单打开时允许点击顶栏空白区关闭菜单，避免被窗口拖拽区吞掉鼠标事件 */
+  -webkit-app-region: no-drag;
 }
 
 .menu-backdrop {
