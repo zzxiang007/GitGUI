@@ -7,12 +7,12 @@
 <p align="center">轻量级 Git 客户端</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.2.0-0071e3" alt="version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.3.0-0071e3" alt="version 0.3.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-6e6e73" alt="platform Windows 10 / 11 x64">
   <img src="https://img.shields.io/badge/language-简体中文-248a3d" alt="language 简体中文">
 </p>
 
-GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，默认浅色极简，可切换深色模式。只保留日常高频操作——暂存提交、查看历史与分支图、追溯文件改动、同步与合并分支——把自动拉取、提交前检查、冲突处理这些容易出错的环节放进后台。界面底层直接调用本机 Git 命令，不改变仓库原有的任何约定。
+GitGUI 是一款面向 Windows 的轻量级 Git 客户端，基于 Tauri 2 + WebView2 构建，全中文界面，默认浅色极简，可切换深色模式。只保留日常高频操作——暂存提交、查看历史与分支图、追溯文件改动、同步与合并分支——把自动拉取、提交前检查、冲突处理这些容易出错的环节放进后台。界面底层直接调用本机 Git 命令，不改变仓库原有的任何约定。
 
 ## 目录
 
@@ -95,16 +95,17 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 
 ### 性能设计
 
+- 基于 Tauri 2 与系统 WebView2，前端资源全部打包进单个可执行文件，Windows 安装包约 7MB
 - 「变更 / 历史 / 文件」三个视图常驻切换，不销毁 DOM 与滚动位置
 - Git 多查询并行执行；diff、提交详情按需加载并做 LRU 缓存，悬停文件行时预取 diff
 - 暂存 / 取消暂存先乐观更新界面再落盘；自动刷新仅在状态真正变化时更新界面
-- 使用软件渲染（`app.disableHardwareAcceleration()`）降低 GPU 进程内存占用
 
 ### 自动更新
 
-- 基于 `electron-updater`，启动约 6 秒后及之后每 4 小时静默检查；发现新版本后台下载，顶栏显示「正在下载 vX.Y.Z · N%」，下载完成后变为「重启更新 vX.Y.Z」，点击后静默安装并重启；未点击时正常退出应用也会自动安装
+- 由内置 Rust 更新器负责：启动约 6 秒后及之后每 4 小时静默检查；发现新版本后台下载并校验 SHA-512，顶栏显示「正在下载 vX.Y.Z · N%」，下载完成后变为「重启更新 vX.Y.Z」，点击后静默安装并重启
 - 更新源优先走 GitHub 加速镜像（`ghproxy.net`），失败自动回退 GitHub 直连；可用环境变量 `GITGUI_UPDATE_FEED` 指定自定义更新源（多个地址用逗号分隔，按顺序回退）
 - 「更多 → 检查更新」可手动检查，并提示已是最新版本、正在下载或失败原因
+- 更新版本从 GitHub Release 的 `latest.yml` 读取，发布时需同时上传安装包与该清单
 
 ## 界面预览
 
@@ -133,13 +134,11 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 
 ## 下载安装
 
-1. 前往 [Releases](https://github.com/zzxiang007/GitGUI/releases) 下载最新安装包：
-   - Windows：`GitGUI-<version>-win-x64-setup.exe`
-   - Linux（AppImage）：`GitGUI-<version>-linux-x86_64.AppImage`，赋予可执行权限后直接运行
-2. Windows 运行安装程序，选择安装目录（默认 `C:\Program Files\GitGUI`，所有用户可用）；Linux 后续版本通过 AppImage 内置更新器自动升级
+1. 前往 [Releases](https://github.com/zzxiang007/GitGUI/releases) 下载最新安装包：`GitGUI-<version>-win-x64-setup.exe`
+2. 运行安装程序，选择安装目录（默认 `C:\Program Files\GitGUI`，所有用户可用）
 3. 启动 GitGUI，通过「打开仓库」（`Ctrl+O`）或「克隆仓库」（`Ctrl+Shift+O`）开始使用
 
-**系统要求**：Windows 10 / 11 x64，已安装 Git 并加入 `PATH`。
+**系统要求**：Windows 10 / 11 x64，已安装 Git 并加入 `PATH`；系统需具备 WebView2 Runtime（Windows 11 自带，Windows 10 通常已随系统更新安装）。
 
 > 安装包未配置代码签名，Windows SmartScreen 可能提示未知发布者，选择「更多信息 → 仍要运行」即可。应用支持通过 GitHub Releases 自动更新。
 
@@ -171,12 +170,12 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 
 | 类别 | 选型 |
 | --- | --- |
-| 桌面框架 | Electron 33 |
-| 界面 | Vue 3 + TypeScript + Vite（electron-vite） |
+| 桌面框架 | Tauri 2 + WebView2（Rust 后端） |
+| 界面 | Vue 3 + TypeScript + Vite |
 | Git 能力 | 本机 git CLI，离线 diff3 合并冲突 |
 | 文档预览 | pdfjs-dist（PDF）、原生标签（图片 / 音视频） |
-| 自动更新 | electron-updater |
-| 打包 | electron-builder + NSIS（自绘安装器脚本 `build/installer.nsi`） |
+| 自动更新 | 内置 Rust 更新器（GitHub Releases + `latest.yml`） |
+| 打包 | 7z + NSIS 自绘安装器（`build/installer.nsi`） |
 | 包管理 | pnpm |
 
 界面字体使用内置的 Inter 与 Noto Sans SC，等宽内容使用内置的 Cascadia Code；完整文件预览由 highlight.js 提供语法高亮。
@@ -186,66 +185,65 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 ```text
 GitGUI/
 ├─ src/
-│  ├─ main/            主进程：窗口与 IPC、git 命令封装、冲突合并、提交前检查、自动更新
-│  ├─ preload/         预加载桥接（window.api）
 │  ├─ renderer/        Vue 界面：视图、弹窗、菜单、状态管理、样式
-│  └─ shared/          主进程与渲染进程共享类型
-├─ build/              应用图标、NSIS 安装器脚本、安装器素材与文件夹选择器
-├─ scripts/            安装器资源与文件图标生成脚本
+│  └─ shared/          前后端共享类型与智能合并规则
+├─ src-tauri/
+│  ├─ src/             Rust 后端：窗口与命令、git、冲突合并、提交前检查、自动更新
+│  ├─ capabilities/    Tauri 权限配置
+│  ├─ icons/           应用图标
+│  ├─ Cargo.toml
+│  └─ tauri.conf.json
+├─ build/              应用图标、NSIS 安装器脚本、安装器素材、字体与选择器
+├─ scripts/            打包、版本同步与文件图标生成脚本
 ├─ docs/screenshots/   README 界面截图
-├─ electron.vite.config.ts
 ├─ package.json
 └─ README.md
 ```
 
 ## 本地开发
 
-环境要求：Windows、Node.js 18+、pnpm、Git。
+环境要求：Windows、Node.js 18+、pnpm、Git、Rust 工具链。
 
 ```powershell
 pnpm install
-pnpm dev        # 开发模式
-pnpm start      # 构建后预览
+pnpm dev        # 启动 Vite 前端开发服务器
 pnpm typecheck  # vue-tsc 类型检查
+pnpm build      # 仅构建前端到 out/renderer
 ```
 
-> 若首次安装时 Electron 下载失败：
-> `$env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'; pnpm rebuild electron`
+完整桌面端构建需要 Tauri 的 `custom-protocol` 特性：
 
-调试用启动参数：`--repo=<路径>` 启动时打开仓库，`--view=changes|history|explorer|stats` 进入指定视图，`--ui=branch|compare|blame|type|more|open|conflict|confirm` 预先展开对应弹层，`--screenshot=<png>` 渲染后截图并退出（可配合 `--w=`、`--h=` 指定窗口尺寸）。
+```powershell
+cargo build --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
+```
+
+调试用启动参数：`--repo=<路径>` 启动时打开仓库，`--view=changes|history|explorer|stats` 进入指定视图，`--ui=branch|compare|blame|type|more|open|conflict|confirm` 预先展开对应弹层。
 
 ## 构建与发布
 
-版本号遵循 SemVer（`主版本.次版本.补丁版本`，如 `0.1.0`、`0.1.1`）。每次出包默认递增补丁版本，并同步更新 README 顶部版本徽章；需要升次版本或主版本时使用 `node scripts/dist.mjs win --minor`（或 `--major`，`linux` 同理）；需要同版本重复构建时使用 `node scripts/dist.mjs win --no-bump`（或 `linux`）。
+版本号遵循 SemVer（`主版本.次版本.补丁版本`，如 `0.3.0`）。每次出包必须通过 `scripts/dist.mjs` 自动递增版本并同步 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 与 README 徽章，不支持跳过递增。
 
 Windows（在 Windows 上执行）：
 
 ```powershell
-$env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'
-$env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-builder-binaries/'
-$env:CSC_IDENTITY_AUTO_DISCOVERY='false'
-pnpm dist          # 等价于 pnpm dist:win，先递增补丁版本再构建
+pnpm dist              # 等价于 pnpm dist:win，默认递增补丁版本
+node scripts/dist.mjs win --minor   # 递增次版本，如 0.2.1 -> 0.3.0
+node scripts/dist.mjs win --major   # 递增主版本
 ```
 
-Linux（在 Linux 环境执行）：
-
-```bash
-pnpm dist:linux    # 先递增补丁版本，再构建 AppImage
-```
+脚本依次执行：版本递增 → Vite 构建 → Rust release 构建 → 7z 打包应用 → NSIS 编译安装器 → 生成更新清单。需要本机可用的 Rust 工具链、`7za`/`7z` 与 `makensis`，也可通过环境变量 `SEVEN_ZIP`、`MAKENSIS` 指定路径。
 
 产物位于 `dist/`：
 
 - `GitGUI-<version>-win-x64-setup.exe`：Windows NSIS 安装包
-- `GitGUI-<version>-linux-x86_64.AppImage`：Linux AppImage
-- `win-unpacked/`：Windows 免安装目录
-- Windows 更新元数据 `latest.yml` + `.blockmap`；Linux 更新元数据 `latest-linux.yml` + `.blockmap`
+- `latest.yml`：自动更新清单（含版本、文件名、大小与 SHA-512）
 
 发布新版本：
 
-1. 执行 `pnpm dist`（或 `pnpm dist:linux`），脚本会自动把 `package.json` 的版本按 SemVer 递增（默认补丁版本，如 `0.1.0` → `0.1.1`）
-2. 使用与 `package.json` 一致的版本打标签 `vX.Y.Z` 并推送
-3. 创建 GitHub Release（必须正式发布，不能是草稿或预发布），上传该平台安装包与更新元数据：Windows 上传 `GitGUI-<version>-win-x64-setup.exe`、`latest.yml`（`.blockmap` 建议一并上传）；Linux 上传 `GitGUI-<version>-linux-x86_64.AppImage`、`latest-linux.yml`
-4. 客户端通过 `releases/latest/download/latest.yml`（Linux 为 `latest-linux.yml`）检查更新，因此**每次新 Release 都必须带上对应平台的更新元数据**；只上传安装包不会触发自动升级
+1. 执行打包脚本生成安装包与 `latest.yml`
+2. 使用与版本一致的标签 `vX.Y.Z` 并推送
+3. 创建 GitHub Release（正式发布，不能是草稿或预发布），上传 `GitGUI-<version>-win-x64-setup.exe` 与 `latest.yml`
+4. 客户端通过 `releases/latest/download/latest.yml` 检查更新，因此每次 Release 都必须带 `latest.yml`
 
 ## 常见问题
 
@@ -259,11 +257,11 @@ pnpm dist:linux    # 先递增补丁版本，再构建 AppImage
 安装包未做代码签名，SmartScreen 提示属正常现象，点击「更多信息 → 仍要运行」。
 
 **自动更新没有生效？**
-确认对应 Release 已正式发布（非草稿、非预发布）、版本号高于当前安装版本，且已上传安装包与 `latest.yml`（Linux 为 `latest-linux.yml`）；也可在「左上角 Logo → 检查更新」查看失败原因。Linux 自动更新仅对 AppImage 生效。
+确认对应 Release 已正式发布（非草稿、非预发布）、版本号高于当前安装版本，且已上传安装包与 `latest.yml`；也可在「左上角 Logo → 检查更新」查看失败原因。
 
 **是否依赖单独安装的 Git？**
 是，GitGUI 直接调用本机 Git，请确保 `git` 命令在 `PATH` 中可用。
 
 ## 声明
 
-本项目为个人自用工具，仓库暂未附带开源许可证。Electron、Vue、electron-builder、electron-updater、pdfjs-dist、highlight.js、Inter、Cascadia Code、Noto Sans SC 等归各自作者所有（highlight.js 为 BSD-3-Clause，Inter、Cascadia Code、Noto Sans SC 为 SIL OFL 1.1）；文件图标由本项目 `scripts/sync-file-icons.mjs` 自行绘制生成。
+本项目为个人自用工具，仓库暂未附带开源许可证。Tauri、WebView2、Vue、Vite、pdfjs-dist、highlight.js、Inter、Cascadia Code、Noto Sans SC 等归各自作者所有（highlight.js 为 BSD-3-Clause，Inter、Cascadia Code、Noto Sans SC 为 SIL OFL 1.1）；文件图标由本项目 `scripts/sync-file-icons.mjs` 自行绘制生成。
