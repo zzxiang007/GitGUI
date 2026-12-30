@@ -1,9 +1,10 @@
 import type { ConflictBlock, ConflictFile } from '@shared/types'
+import { smartMergeBlock } from '@shared/smartMerge'
 
 export interface ConflictSuggestion {
-  choice: 'local' | 'remote'
+  choice: 'local' | 'remote' | 'smart'
   reason: string
-  /** 无歧义：只有一边改了（或两边完全相同），可在打开时直接选中 */
+  /** 无歧义：只有一边改了、两边相同，或两边改动互不重叠可安全合并，可在打开时直接选中 */
   auto: boolean
 }
 
@@ -27,6 +28,12 @@ export function suggestConflict(f: ConflictFile, b: ConflictBlock): ConflictSugg
   if (b.base !== undefined) {
     if (b.local === b.base) return { choice: 'remote', reason: '本地未改动，采用远端改动', auto: true }
     if (b.remote === b.base) return { choice: 'local', reason: '远端未改动，采用本地改动', auto: true }
+    const merged = smartMergeBlock(b.base, b.local, b.remote)
+    if (merged !== null) {
+      if (merged === b.local) return { choice: 'local', reason: '本地已包含远端全部改动，用本地不会丢内容', auto: true }
+      if (merged === b.remote) return { choice: 'remote', reason: '远端已包含本地全部改动，用远端不会丢内容', auto: true }
+      return { choice: 'smart', reason: '两边改动了不同行，已合并双方修改', auto: true }
+    }
   }
   if (!b.local) return { choice: 'remote', reason: '本地为空，远端有内容', auto: false }
   if (!b.remote) return { choice: 'local', reason: '远端为空，本地有内容', auto: false }

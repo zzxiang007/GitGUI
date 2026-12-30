@@ -11,7 +11,7 @@ import Icon from './Icon.vue'
 const base = ref(state.compare?.base ?? '')
 const head = ref(state.compare?.head ?? '')
 const q = ref('')
-const loading = ref(false)
+const loading = ref(true)
 const error = ref('')
 const data = ref<BranchCompare | null>(null)
 const selectedPath = ref('')

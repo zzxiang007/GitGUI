@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ConflictBlock, ConflictChoice, ConflictFile, FileResolution } from '@shared/types'
 import { state, resolveConflicts, cancelConflicts } from '../store'
 import { suggestConflict } from '../conflictSuggest'
+import { smartMergeBlock } from '@shared/smartMerge'
 import Icon from './Icon.vue'
 
 const curIdx = ref(0)
@@ -138,6 +139,23 @@ function canBoth(f: ConflictFile, b: ConflictBlock): boolean {
   return !f.binary && !b.localMissing && !b.remoteMissing
 }
 
+/** 按行自动合并两边不重叠的改动；只有存在 diff3 祖先且能安全合并时可用 */
+const smartCache = new WeakMap<ConflictBlock, string | null>()
+function smartText(f: ConflictFile, b: ConflictBlock): string | null {
+  if (!canBoth(f, b) || b.base === undefined) return null
+  if (smartCache.has(b)) return smartCache.get(b) ?? null
+  const merged = smartMergeBlock(b.base, b.local, b.remote)
+  const distinct = merged === b.local || merged === b.remote ? null : merged
+  smartCache.set(b, distinct)
+  return distinct
+}
+
+function suggestionLabel(choice: 'local' | 'remote' | 'smart'): string {
+  if (choice === 'local') return '用本地'
+  if (choice === 'remote') return '用远端'
+  return '智能合并'
+}
+
 function choiceOf(f: ConflictFile, bi: number): ConflictChoice | null {
   return choices.value[f.path]?.[bi] ?? null
 }
@@ -154,6 +172,7 @@ function choose(f: ConflictFile, bi: number, c: ConflictChoice): void {
   if (state.conflictBusy) return
   const b = f.blocks[bi]
   if (c === 'both' && !canBoth(f, b)) return
+  if (c === 'smart' && smartText(f, b) === null) return
   const arr = choices.value[f.path]
   if (!arr) return
   arr[bi] = c
@@ -259,6 +278,10 @@ function joinUnion(a: string, b: string): string {
 function chosenText(b: ConflictBlock, c: ConflictChoice): string {
   if (c === 'local') return b.local
   if (c === 'remote') return b.remote
+  if (c === 'smart') {
+    const merged = b.base !== undefined ? smartMergeBlock(b.base, b.local, b.remote) : null
+    return merged ?? joinUnion(b.local, b.remote)
+  }
   return joinUnion(b.local, b.remote)
 }
 
@@ -414,7 +437,7 @@ onBeforeUnmount(() => {
             >
               <div class="cf-block-head">
                 <span class="cf-block-title">{{ blockTitle(cur, bi) }}</span>
-                <span v-if="autoText(cur, bi)" class="cf-tag" :title="'按 diff3 祖先内容自动判断：' + autoText(cur, bi)">
+                <span v-if="autoText(cur, bi)" class="cf-tag" :title="'自动判断：' + autoText(cur, bi)">
                   自动：{{ autoText(cur, bi) }}
                 </span>
                 <button
@@ -424,7 +447,7 @@ onBeforeUnmount(() => {
                   :disabled="state.conflictBusy"
                   @click="choose(cur, bi, suggestConflict(cur, b)!.choice)"
                 >
-                  建议：{{ suggestConflict(cur, b)!.choice === 'local' ? '用本地' : '用远端' }}
+                  建议：{{ suggestionLabel(suggestConflict(cur, b)!.choice) }}
                 </button>
                 <span class="cf-spacer"></span>
                 <div class="cf-opts">
@@ -443,6 +466,16 @@ onBeforeUnmount(() => {
                     @click="choose(cur, bi, 'remote')"
                   >
                     远端
+                  </button>
+                  <button
+                    v-if="smartText(cur, b) !== null"
+                    class="cf-opt"
+                    :class="{ on: choiceOf(cur, bi) === 'smart' }"
+                    :disabled="state.conflictBusy"
+                    title="按行自动合并两边不重叠的改动"
+                    @click="choose(cur, bi, 'smart')"
+                  >
+                    智能合并
                   </button>
                   <button
                     v-if="canBoth(cur, b)"
@@ -478,6 +511,13 @@ onBeforeUnmount(() => {
                   <pre v-else-if="!b.remote" class="cf-missing">（空）</pre>
                   <pre v-else class="cf-code">{{ b.remote }}</pre>
                 </div>
+              </div>
+              <div v-if="choiceOf(cur, bi) === 'smart'" class="cf-smart">
+                <div class="cf-smart-head">
+                  <span class="cf-col-label">合并结果</span>
+                  <span class="cf-smart-note">两边的改动都已保留</span>
+                </div>
+                <pre class="cf-code">{{ smartText(cur, b) }}</pre>
               </div>
             </div>
           </div>
@@ -797,6 +837,9 @@ onBeforeUnmount(() => {
 
 .cf-tag {
   flex: none;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 2px 7px;
   border-radius: 5px;
   background: var(--soft);
@@ -867,6 +910,30 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+}
+
+.cf-smart {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(var(--blue-rgb), 0.045);
+  border: 1px solid rgba(var(--blue-rgb), 0.18);
+}
+
+.cf-smart-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 5px;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.cf-smart-note {
+  color: var(--ink-3);
+  font-weight: 400;
 }
 
 .cf-col {

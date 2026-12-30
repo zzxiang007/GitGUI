@@ -196,7 +196,7 @@ export interface OpenResult extends ActionResult {
   recent?: RecentRepo[]
 }
 
-export type ConflictChoice = 'local' | 'remote' | 'both'
+export type ConflictChoice = 'local' | 'remote' | 'both' | 'smart'
 
 export type ConflictKind = 'text' | 'whole' | 'deleted-local' | 'deleted-remote' | 'binary'
 

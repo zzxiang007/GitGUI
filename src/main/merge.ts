@@ -13,6 +13,7 @@ import type {
   FileResolution,
   PullOutcome
 } from '@shared/types'
+import { smartMergeBlock } from '@shared/smartMerge'
 
 const STASH_MSG = 'gitgui-autopull'
 
@@ -232,11 +233,16 @@ export function resolveTextMerge(content: string, choices: ConflictChoice[], pha
     if (seg.kind === 'text') return seg.text
     const choice = choices[bi++]
     const sem = semanticBlock(seg, phase)
+    if (choice === 'smart') {
+      const merged = sem.base !== undefined ? smartMergeBlock(sem.base, sem.local, sem.remote) : null
+      return merged ?? null
+    }
     if (choice === 'both') return joinUnion(sem.local, sem.remote)
     if (choice === 'local') return sem.local
     return sem.remote
   })
-  return parts.join('\n').replace(/\n/g, parsed.eol)
+  if (parts.some((p) => p === null)) return null
+  return (parts as string[]).join('\n').replace(/\n/g, parsed.eol)
 }
 
 interface Session {
@@ -743,13 +749,20 @@ export async function resolvePull(repo: string, resolutions: FileResolution[]): 
     const full = join(repo, res.path)
     if (info.kind === 'text') {
       const content = resolveTextMerge(info.textContent ?? '', res.choices, phase)
-      if (content === null) return { ok: false, error: `冲突块数量不匹配：${res.path}` }
+      if (content === null) return { ok: false, error: `冲突内容不匹配，请重新打开冲突面板：${res.path}` }
       await fs.mkdir(dirname(full), { recursive: true })
       await fs.writeFile(full, content, 'utf8')
     } else if (info.kind === 'whole') {
       const b = info.blocks[0]
       const c = res.choices[0]
-      const text = c === 'local' ? b.local : c === 'remote' ? b.remote : joinUnion(b.local, b.remote)
+      let text: string
+      if (c === 'smart') {
+        const merged = b.base !== undefined ? smartMergeBlock(b.base, b.local, b.remote) : null
+        if (merged === null) return { ok: false, error: `该冲突块不支持智能合并：${res.path}` }
+        text = merged
+      } else {
+        text = c === 'local' ? b.local : c === 'remote' ? b.remote : joinUnion(b.local, b.remote)
+      }
       await fs.mkdir(dirname(full), { recursive: true })
       await fs.writeFile(full, text, 'utf8')
     } else if (info.kind === 'deleted-local') {
@@ -760,7 +773,7 @@ export async function resolvePull(repo: string, resolutions: FileResolution[]): 
       else await writeBuffer(full, info.local!)
     } else {
       const c = res.choices[0]
-      if (c === 'both') return { ok: false, error: `二进制文件不能保留双方：${res.path}` }
+      if (c === 'both' || c === 'smart') return { ok: false, error: `二进制文件不支持该合并方式：${res.path}` }
       const buf = c === 'local' ? info.local : info.remote
       if (buf) await writeBuffer(full, buf)
       else await fs.rm(full, { force: true })
