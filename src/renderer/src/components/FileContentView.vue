@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { highlightCode } from '../syntax'
 
 const props = defineProps<{
   text: string
+  path?: string
   note?: string
   loading?: boolean
   binary?: boolean
@@ -19,24 +21,27 @@ const lines = computed(() => {
 
 const clipped = computed(() => lines.value.length > MAX_LINES)
 const shown = computed(() => lines.value.slice(0, MAX_LINES))
+
+const highlighted = computed(() => highlightCode(shown.value.join('\n'), props.path))
 </script>
 
 <template>
   <div class="fc-body">
     <div v-if="loading" class="fc-empty">
-      <span class="spinner"></span><span>正在读取完整文件…</span>
+      <span class="spinner"></span><span>正在读取完整文件</span>
     </div>
     <div v-else-if="binary" class="fc-empty">二进制文件，无法按文本查看</div>
     <div v-else-if="note" class="fc-empty">{{ note }}</div>
     <div v-else-if="!lines.length" class="fc-empty">空文件</div>
     <div v-else class="fc-scroll">
-      <div class="fc-lines">
-        <div v-for="(ln, i) in shown" :key="i" class="fc-row">
-          <span class="fc-no">{{ i + 1 }}</span>
-          <span class="fc-text">{{ ln }}</span>
+      <div class="fc-view">
+        <div class="fc-gutter" aria-hidden="true">
+          <span v-for="n in shown.length" :key="n">{{ n }}</span>
         </div>
+        <pre class="fc-code"><code class="hljs" v-html="highlighted.html"></code></pre>
       </div>
       <div v-if="clipped" class="fc-clipped">文件超过 {{ MAX_LINES }} 行，仅显示前 {{ MAX_LINES }} 行</div>
+      <div v-else-if="highlighted.skipped" class="fc-clipped">文件较大，未启用语法高亮</div>
     </div>
   </div>
 </template>
@@ -68,44 +73,142 @@ const shown = computed(() => lines.value.slice(0, MAX_LINES))
   padding: 8px 0 14px;
 }
 
-.fc-lines {
-  min-width: max-content;
-}
-
-.fc-row {
+.fc-view {
   display: flex;
   align-items: flex-start;
-  min-height: 22px;
-  line-height: 22px;
+  width: max-content;
+  min-width: 100%;
 }
 
-.fc-row:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-.fc-no {
+.fc-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   flex: none;
+  align-self: stretch;
   width: 52px;
   padding-right: 12px;
+  box-sizing: border-box;
   text-align: right;
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 22px;
   color: var(--ink-4);
+  background: #fff;
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
 
-.fc-text {
+.fc-gutter span {
+  display: block;
+  height: 22px;
+}
+
+.fc-code {
   flex: 1;
-  min-width: 0;
-  padding-right: 16px;
+  margin: 0;
+  padding: 0 16px 0 0;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 22px;
   color: var(--ink);
   white-space: pre;
-  user-select: text;
   tab-size: 2;
+  user-select: text;
+}
+
+.fc-code code {
+  display: block;
+  font: inherit;
+  background: none;
+  padding: 0;
+}
+
+.fc-code :deep(.hljs-comment),
+.fc-code :deep(.hljs-quote) {
+  color: #63727e;
+  font-style: italic;
+}
+
+.fc-code :deep(.hljs-keyword),
+.fc-code :deep(.hljs-selector-tag),
+.fc-code :deep(.hljs-subst),
+.fc-code :deep(.hljs-literal),
+.fc-code :deep(.hljs-doctag) {
+  color: #9b2393;
+}
+
+.fc-code :deep(.hljs-string),
+.fc-code :deep(.hljs-regexp),
+.fc-code :deep(.hljs-template-tag),
+.fc-code :deep(.hljs-template-variable) {
+  color: #c0362c;
+}
+
+.fc-code :deep(.hljs-number) {
+  color: #1c5fb0;
+}
+
+.fc-code :deep(.hljs-title),
+.fc-code :deep(.hljs-built_in),
+.fc-code :deep(.hljs-type),
+.fc-code :deep(.hljs-class .hljs-title) {
+  color: #31649b;
+}
+
+.fc-code :deep(.hljs-section) {
+  color: #1d1d1f;
+  font-weight: 600;
+}
+
+.fc-code :deep(.hljs-attr),
+.fc-code :deep(.hljs-attribute),
+.fc-code :deep(.hljs-property) {
+  color: #8a5a1c;
+}
+
+.fc-code :deep(.hljs-tag) {
+  color: #7a3e9d;
+}
+
+.fc-code :deep(.hljs-bullet),
+.fc-code :deep(.hljs-symbol) {
+  color: #86868b;
+}
+
+.fc-code :deep(.hljs-code) {
+  color: #5c4a8a;
+}
+
+.fc-code :deep(.hljs-link) {
+  color: #0066cc;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.fc-code :deep(.hljs-meta) {
+  color: #63727e;
+}
+
+.fc-code :deep(.hljs-strong) {
+  font-weight: 600;
+}
+
+.fc-code :deep(.hljs-emphasis) {
+  font-style: italic;
+}
+
+.fc-code :deep(.hljs-addition) {
+  color: #1d7a3c;
+}
+
+.fc-code :deep(.hljs-deletion) {
+  color: #b33a3a;
+}
+
+.fc-code :deep(.hljs-variable),
+.fc-code :deep(.hljs-params) {
+  color: inherit;
 }
 
 .fc-clipped {

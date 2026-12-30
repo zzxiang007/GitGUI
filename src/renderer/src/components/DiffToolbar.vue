@@ -60,14 +60,14 @@ const navText = computed(() =>
 
 <style scoped>
 .diff-head {
-  height: 40px;
+  height: 44px;
   flex: none;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 16px;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
   overflow: hidden;
   background: #fff;
 }
@@ -76,7 +76,7 @@ const navText = computed(() =>
   flex: 0 1 auto;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: -0.1px;
   color: var(--ink);
@@ -97,7 +97,6 @@ const navText = computed(() =>
 
 .diff-nav.off .dn-btn:disabled:hover {
   background: transparent;
-  box-shadow: none;
-  color: var(--ink-2);
+  color: var(--ink-3);
 }
 </style>

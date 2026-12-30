@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { BlameData, BlameLine, CommitSummary, DiffResult } from '@shared/types'
-import { errText, state, toast } from '../store'
+import { errText, openFileCtxMenu, state, toast } from '../store'
 import { translateError } from '../errors'
 import { splitTypePrefix, typeStyle } from '../commitTypes'
+import { usePaneResize } from '../usePaneResize'
 import { avatarInitial, avatarStyle } from '../avatar'
 import Icon from './Icon.vue'
 import FileIcon from './FileIcon.vue'
@@ -49,6 +50,27 @@ const diffNav = ref({ count: 0, index: -1 })
 function onDiffNav(v: { count: number; index: number }): void {
   diffNav.value = v
 }
+
+const sidePaneEl = ref<HTMLElement | null>(null)
+const midPaneEl = ref<HTMLElement | null>(null)
+
+const {
+  style: sidePaneStyle,
+  resizing: sideResizing,
+  widthPx: sideWidthPx,
+  onPointerDown: onSideResizeStart,
+  onKeyDown: onSideResizeKey,
+  reset: resetSideWidth
+} = usePaneResize(sidePaneEl, 'gitgui.explorerSideWidth', { min: 168, max: 420, reserve: 520 })
+
+const {
+  style: midPaneStyle,
+  resizing: midResizing,
+  widthPx: midWidthPx,
+  onPointerDown: onMidResizeStart,
+  onKeyDown: onMidResizeKey,
+  reset: resetMidWidth
+} = usePaneResize(midPaneEl, 'gitgui.explorerMidWidth', { min: 224, max: 520, reserve: 520 })
 
 // ---------- 逐行归属（blame） ----------
 const BL_ROW_H = 28
@@ -278,7 +300,7 @@ const diffStats = computed(() => {
 })
 
 const emptyText = computed(() => {
-  if (filesLoading.value) return '加载中…'
+  if (filesLoading.value) return '加载中'
   if (filesError.value) return filesError.value
   if (isSearching.value) return '没有匹配的文件'
   return '仓库里没有可显示的文件'
@@ -306,6 +328,12 @@ function onRowClick(r: TreeRow): void {
     return
   }
   void selectFile(r.path)
+}
+
+function onRowContextMenu(e: MouseEvent, r: TreeRow): void {
+  if (r.kind !== 'file') return
+  if (selectedPath.value !== r.path) void selectFile(r.path)
+  openFileCtxMenu(e, r.path)
 }
 
 async function openExplorerFile(): Promise<void> {
@@ -575,7 +603,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="explorer">
-    <aside class="ex-side">
+    <aside ref="sidePaneEl" class="ex-side" :style="sidePaneStyle">
       <div class="list-toolbar">
         <div class="search-wrap">
           <Icon name="search" :size="14" class="search-ico" />
@@ -595,10 +623,11 @@ onBeforeUnmount(() => {
             :style="{ paddingLeft: 8 + r.depth * 14 + 'px' }"
             :title="r.path"
             @click="onRowClick(r)"
+            @contextmenu.prevent.stop="onRowContextMenu($event, r)"
           >
             <template v-if="r.kind === 'dir'">
               <Icon name="chevron-right" :size="11" :stroke="2" class="ex-chev" />
-              <Icon name="folder" :size="14" class="ex-folder" />
+              <img :src="'./file-icons/folder.svg'" class="ex-folder" width="16" height="16" alt="" draggable="false" />
               <span class="ex-name">{{ r.name }}</span>
             </template>
             <template v-else>
@@ -610,9 +639,22 @@ onBeforeUnmount(() => {
         </template>
         <div v-else class="ex-empty-small">{{ emptyText }}</div>
       </div>
+      <div
+        class="pane-resizer"
+        :class="{ dragging: sideResizing }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整文件目录宽度"
+        :aria-valuenow="sideWidthPx ?? undefined"
+        tabindex="0"
+        title="拖拽调整文件目录宽度，双击恢复默认"
+        @pointerdown="onSideResizeStart"
+        @keydown="onSideResizeKey"
+        @dblclick="resetSideWidth"
+      ></div>
     </aside>
 
-    <section class="ex-mid">
+    <section ref="midPaneEl" class="ex-mid" :style="midPaneStyle">
       <div class="ex-col-head">
         <div class="seg ex-seg">
           <button type="button" :class="{ on: midMode === 'history' }" title="按提交查看这个文件的历次改动" @click="setMidMode('history')">
@@ -648,24 +690,36 @@ onBeforeUnmount(() => {
             </div>
           </button>
         </template>
-        <div v-else-if="historyLoading" class="ex-empty-small">加载中…</div>
+        <div v-else-if="historyLoading" class="ex-empty-small">加载中</div>
         <div v-else-if="commitsError" class="ex-empty-small">{{ commitsError }}</div>
         <div v-else-if="selectedPath" class="ex-empty-small">该文件暂无提交记录</div>
         <div v-else-if="!filesLoading && !filesError" class="ex-empty-small">选择左侧文件查看历史</div>
       </div>
+      <div
+        class="pane-resizer"
+        :class="{ dragging: midResizing }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整提交列表宽度"
+        :aria-valuenow="midWidthPx ?? undefined"
+        tabindex="0"
+        title="拖拽调整提交列表宽度，双击恢复默认"
+        @pointerdown="onMidResizeStart"
+        @keydown="onMidResizeKey"
+        @dblclick="resetMidWidth"
+      ></div>
     </section>
 
     <section class="ex-diff">
       <template v-if="selectedPath && midMode === 'blame'">
         <div class="ex-blame">
           <div class="ex-bl-head">
-            <FileIcon :name="splitFile(selectedPath).name" :size="18" />
+            <FileIcon :name="splitFile(selectedPath).name" :size="16" />
             <span class="ex-bl-path" :title="selectedPath">{{ selectedPath }}</span>
             <span class="spacer"></span>
-            <span class="ex-bl-tip">点击一行查看那次提交的改动</span>
           </div>
           <div v-if="blameLoading" class="ex-empty">
-            <span class="spinner"></span><span>正在分析逐行归属…</span>
+            <span class="spinner"></span><span>正在分析归属</span>
           </div>
           <div v-else-if="blameError" class="ex-empty">{{ blameError }}</div>
           <div v-else-if="blame?.untracked" class="ex-empty">该文件还没有被 Git 跟踪，暂无归属信息</div>
@@ -705,7 +759,6 @@ onBeforeUnmount(() => {
           @next="diffRef?.nextChange()"
           @open="openExplorerFile"
         >
-          <span v-if="commits.length" class="ex-count">{{ commits.length }} 次提交</span>
           <button
             v-if="selectedCommit"
             class="fv-btn"
@@ -736,6 +789,7 @@ onBeforeUnmount(() => {
           <FileContentView
             v-if="fullMode"
             :text="fullData?.text ?? ''"
+            :path="selectedPath"
             :binary="fullData?.binary"
             :note="fullData?.note"
             :loading="fullLoading"
@@ -755,7 +809,7 @@ onBeforeUnmount(() => {
           />
         </template>
         <div v-else class="ex-empty">
-          <template v-if="historyLoading">正在加载…</template>
+          <template v-if="historyLoading">加载中</template>
           <template v-else-if="commitsError">{{ commitsError }}</template>
           <template v-else-if="!commits.length">该文件还没有提交记录</template>
           <template v-else>
@@ -765,11 +819,10 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <div v-else class="ex-empty">
-        <template v-if="filesLoading">正在加载…</template>
+        <template v-if="filesLoading">加载中</template>
         <template v-else>
           <span class="ex-empty-ico"><Icon name="file" :size="18" :stroke="1.8" /></span>
           <span class="ex-empty-title">选择一个文件查看历史</span>
-          <span class="ex-empty-sub">在左侧文件树中选择，或搜索文件名定位</span>
         </template>
       </div>
     </section>
@@ -787,13 +840,53 @@ onBeforeUnmount(() => {
 }
 
 .ex-side {
-  width: clamp(196px, 21vw, 276px);
+  position: relative;
+  width: clamp(188px, 19vw, 252px);
   flex: none;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--sidebar);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.pane-resizer {
+  position: absolute;
+  top: 0;
+  right: -10px;
+  bottom: 0;
+  width: 10px;
+  z-index: 8;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pane-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.pane-resizer:hover::after,
+.pane-resizer.dragging::after,
+.pane-resizer:focus-visible::after {
+  background: rgba(var(--blue-rgb), 0.55);
+}
+
+.pane-resizer:focus-visible {
+  outline: none;
+}
+
+.ex-side .list-toolbar {
+  height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
 }
 
 .ex-tree {
@@ -853,16 +946,16 @@ onBeforeUnmount(() => {
 
 .ex-folder {
   flex: none;
-  color: var(--blue);
-  transition: color 0.12s ease;
+  display: block;
+  user-select: none;
 }
 
 .ex-name {
   flex: 0 1 auto;
   min-width: 0;
   font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-2);
+  font-weight: 450;
+  color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -880,23 +973,24 @@ onBeforeUnmount(() => {
 }
 
 .ex-mid {
-  width: clamp(216px, 23vw, 306px);
+  position: relative;
+  width: clamp(212px, 21vw, 280px);
   flex: none;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid rgba(0, 0, 0, 0.07);
   background: #fff;
 }
 
 .ex-col-head {
-  height: 40px;
+  height: 44px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .ex-col-title {
@@ -908,7 +1002,7 @@ onBeforeUnmount(() => {
 
 .ex-col-count {
   font-size: 11.5px;
-  font-weight: 400;
+  font-weight: 450;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -918,16 +1012,18 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px 8px 12px;
+  padding: 6px 8px 12px;
 }
 
 .ex-crow {
   width: 100%;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 10px 8px;
-  border-radius: 8px;
+  gap: 2px;
+  padding: 9px 8px;
+  overflow: hidden;
+  border-radius: 7px;
   text-align: left;
   transition: background 0.1s ease;
 }
@@ -965,7 +1061,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ex-type {
@@ -985,7 +1083,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 450;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -995,9 +1093,9 @@ onBeforeUnmount(() => {
 .ex-cmeta {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -1027,7 +1125,7 @@ onBeforeUnmount(() => {
 .ex-count {
   flex: none;
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 450;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -1035,7 +1133,7 @@ onBeforeUnmount(() => {
 .ex-commit-head {
   flex: none;
   padding: 12px 16px 11px;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1052,7 +1150,7 @@ onBeforeUnmount(() => {
 .ex-ch-subj {
   flex: 1;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
@@ -1063,35 +1161,35 @@ onBeforeUnmount(() => {
 .ex-ch-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
 }
 
 .ex-avatar {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   flex: none;
   display: inline-grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(0, 0, 0, 0.05);
   color: var(--ink-2);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 9px;
+  font-weight: 600;
 }
 
 .ex-hash-pill {
   flex: none;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.055);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--ink-2);
+  color: var(--ink-3);
   line-height: 1.45;
 }
 
@@ -1125,7 +1223,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   padding: 32px;
   text-align: center;
   color: var(--ink-3);
@@ -1133,28 +1231,20 @@ onBeforeUnmount(() => {
 }
 
 .ex-empty-ico {
-  width: 48px;
-  height: 48px;
-  margin-bottom: 10px;
-  border-radius: 50%;
+  width: auto;
+  height: auto;
+  margin-bottom: 2px;
   display: inline-grid;
   place-items: center;
-  color: var(--ink-3);
-  background: var(--sidebar);
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  color: var(--ink-4);
+  background: transparent;
 }
 
 .ex-empty-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.ex-empty-sub {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 450;
   color: var(--ink-3);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .ex-empty-small {
@@ -1185,31 +1275,24 @@ onBeforeUnmount(() => {
 
 .ex-bl-head {
   flex: none;
-  height: 40px;
+  height: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 0 14px 0 16px;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .ex-bl-path {
   flex: 0 1 auto;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.ex-bl-tip {
-  flex: none;
-  font-size: 11.5px;
-  color: var(--ink-4);
-  white-space: nowrap;
 }
 
 .bl-body {
@@ -1234,7 +1317,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 0 12px 0 0;
   text-align: left;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: none;
   transition: background 0.08s ease;
 }
 
@@ -1244,7 +1327,7 @@ onBeforeUnmount(() => {
   left: 0;
   top: 0;
   bottom: 0;
-  width: 3px;
+  width: 2px;
   background: var(--bl-tint);
 }
 
@@ -1308,7 +1391,7 @@ onBeforeUnmount(() => {
   display: inline-grid;
   place-items: center;
   font-size: 9px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .bl-author-name {

@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
       <button type="button" class="pdf-btn flip" :disabled="loading || !canPrev" title="上一页" @click="goPage(-1)">
         <Icon name="chevron-right" :size="13" :stroke="2" />
       </button>
-      <span class="pdf-count">{{ loading ? '…' : pageCount ? `${pageNum} / ${pageCount}` : '0 / 0' }}</span>
+      <span class="pdf-count">{{ loading ? '– / –' : pageCount ? `${pageNum} / ${pageCount}` : '0 / 0' }}</span>
       <button type="button" class="pdf-btn" :disabled="loading || !canNext" title="下一页" @click="goPage(1)">
         <Icon name="chevron-right" :size="13" :stroke="2" />
       </button>
@@ -173,7 +173,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <div ref="stageEl" class="pdf-stage">
-      <div v-if="loading" class="pdf-state"><span class="spinner"></span><span>正在加载预览…</span></div>
+      <div v-if="loading" class="pdf-state"><span class="spinner"></span><span>正在加载预览</span></div>
       <div v-else-if="error" class="pdf-state">{{ error }}</div>
       <canvas v-show="!loading && !error" ref="canvasEl" class="pdf-canvas"></canvas>
     </div>

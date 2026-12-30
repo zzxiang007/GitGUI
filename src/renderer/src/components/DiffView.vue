@@ -34,7 +34,7 @@ interface VRow {
 }
 
 const LINE_H = 23
-const HUNK_H = 30
+const HUNK_H = 28
 const OVERSCAN = 10
 const MAX_CHARS = 600
 const STACK_WIDTH = 620
@@ -213,7 +213,7 @@ function ensureMeasure(): CanvasRenderingContext2D | null {
   if (cs) ctx.font = `${cs.fontSize} ${cs.fontFamily}`
   measureCtx = ctx
   spaceW = ctx.measureText(' ').width || 7.5
-  // Consolas 等等宽字体所有 ASCII 字宽一致；抽样校验通过才走整宽快路径
+  // 等宽字体所有 ASCII 字宽一致；抽样校验通过才走整宽快路径
   const sw = spaceW
   asciiUniform = ['i', 'W', 'm', '@', '0', 'M', '_', '~', 'l'].every((s) => Math.abs(ctx.measureText(s).width - sw) < 0.01)
   if (asciiUniform) {
@@ -488,7 +488,7 @@ defineExpose({ nextChange, prevChange })
 
 <template>
   <div ref="bodyEl" class="diff-body" :class="[mode, { binary: showPreview }]" @scroll.passive="onScroll">
-    <div v-if="loading" class="diff-empty loading"><span class="spinner"></span><span>正在加载差异…</span></div>
+    <div v-if="loading" class="diff-empty loading"><span class="spinner"></span><span>正在加载差异</span></div>
     <div v-else-if="note" class="diff-empty">{{ note }}</div>
     <div v-else-if="showPreview" class="binary-preview">
       <template v-if="previewUrl && previewKind !== 'other' && !previewFailed">
@@ -502,7 +502,7 @@ defineExpose({ nextChange, prevChange })
             @load="onPreviewLoad"
             @error="onPreviewError"
           />
-          <div v-if="!previewReady" class="bp-loading"><span class="spinner"></span><span>正在加载预览…</span></div>
+          <div v-if="!previewReady" class="bp-loading"><span class="spinner"></span><span>正在加载预览</span></div>
         </div>
         <PdfPreview v-else-if="previewKind === 'pdf'" :key="previewUrl" :src="previewUrl" />
         <div v-else-if="previewKind === 'video'" class="bp-stage">
@@ -583,7 +583,8 @@ defineExpose({ nextChange, prevChange })
   overflow: auto;
   container-type: inline-size;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 450;
   line-height: 23px;
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0, "calt" 0;
@@ -612,7 +613,7 @@ defineExpose({ nextChange, prevChange })
   left: 0;
   top: 0;
   bottom: 0;
-  width: 3px;
+  width: 2px;
   z-index: 1;
   background: var(--blue);
   pointer-events: none;
@@ -621,15 +622,15 @@ defineExpose({ nextChange, prevChange })
 .hunk-head {
   width: 100%;
   box-sizing: border-box;
-  background: #f6f6f8;
+  background: #f7f7f8;
   color: var(--ink-3);
-  font-size: 11.5px;
-  line-height: 30px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 28px;
   padding: 0 10px 0 14px;
-  height: 30px;
+  height: 28px;
   white-space: pre;
-  border-top: 1px solid rgba(0, 0, 0, 0.055);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.055);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -647,31 +648,34 @@ defineExpose({ nextChange, prevChange })
 .hunk-btn {
   flex: none;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 5px;
   font-family: var(--font);
   font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-2);
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.05);
+  font-weight: 450;
+  color: var(--blue);
+  background: transparent;
+  border: none;
   white-space: nowrap;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.hunk-head:hover .hunk-btn,
+.hunk-btn:focus-visible {
+  opacity: 1;
 }
 
 .hunk-btn:hover:not(:disabled) {
-  border-color: rgba(var(--blue-rgb), 0.5);
-  color: var(--blue);
+  background: rgba(var(--blue-rgb), 0.09);
 }
 
 .hunk-btn:active:not(:disabled) {
-  transform: scale(0.96);
-  background: rgba(var(--blue-rgb), 0.06);
+  background: rgba(var(--blue-rgb), 0.15);
 }
 
 .hunk-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 .dline {
@@ -687,9 +691,9 @@ defineExpose({ nextChange, prevChange })
   flex: none;
   text-align: right;
   padding-right: 9px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 23px;
-  color: #8a8a8f;
+  color: #7c7c85;
   user-select: none;
 }
 
@@ -705,7 +709,7 @@ defineExpose({ nextChange, prevChange })
 .dline .code {
   flex: 1;
   min-width: 0;
-  padding-right: 18px;
+  padding-right: 16px;
   line-height: 23px;
   color: var(--ink);
   white-space: pre-wrap;
@@ -715,29 +719,29 @@ defineExpose({ nextChange, prevChange })
 }
 
 .dline.add {
-  background: #e6f6ea;
+  background: #ecf8f0;
 }
 
 .dline.add .code,
 .dline.add .sign {
-  color: #186a3b;
+  color: #145c33;
 }
 
 .dline.add .no {
-  color: #5e8c6e;
+  color: #4f7a63;
 }
 
 .dline.del {
-  background: #fdeceb;
+  background: #fceeee;
 }
 
 .dline.del .code,
 .dline.del .sign {
-  color: #9f231a;
+  color: #8f221b;
 }
 
 .dline.del .no {
-  color: #9c645e;
+  color: #94625c;
 }
 
 .diff-empty {
@@ -865,9 +869,9 @@ defineExpose({ nextChange, prevChange })
   flex: none;
   text-align: right;
   padding-right: 9px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 23px;
-  color: #8a8a8f;
+  color: #7c7c85;
   user-select: none;
 }
 
@@ -900,30 +904,30 @@ defineExpose({ nextChange, prevChange })
 }
 
 .side.add {
-  background: #e6f6ea;
+  background: #ecf8f0;
 }
 
 .side.add .code {
-  color: #186a3b;
+  color: #145c33;
 }
 
 .side.add .no {
-  color: #5e8c6e;
+  color: #4f7a63;
 }
 
 .side.del {
-  background: #fdeceb;
+  background: #fceeee;
 }
 
 .side.del .code {
-  color: #9f231a;
+  color: #8f221b;
 }
 
 .side.del .no {
-  color: #9c645e;
+  color: #94625c;
 }
 
 .side.empty {
-  background: #fbfbfc;
+  background: #fafafa;
 }
 </style>
