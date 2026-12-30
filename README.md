@@ -7,7 +7,7 @@
 <p align="center">轻量级 Git 客户端</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.0-0071e3" alt="version 0.1.0">
+  <img src="https://img.shields.io/badge/version-0.1.14-0071e3" alt="version 0.1.14">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-6e6e73" alt="platform Windows 10 / 11 x64">
   <img src="https://img.shields.io/badge/language-简体中文-248a3d" alt="language 简体中文">
 </p>
@@ -45,7 +45,7 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 - 行内 / 并排两种 diff 视图，统一工具栏提供路径、改动数量、上 / 下箭头循环定位、布局切换与外部编辑器打开
 - 按 Diff 块暂存 / 取消暂存，长行自动换行
 - 提交框按 `类型(模块): 说明` 拼接标题：11 种提交类型前缀（`feat` 新功能、`docs` 文档、`refactor` 重构、`test` 测试、`ci` 持续集成、`revert` 回滚、`fix` 修复、`style` 样式、`perf` 性能、`build` 构建、`chore` 杂项），模块选填、说明必填、补充说明选填，占位符标明必填 / 选填
-- 文件右键菜单：暂存 / 取消暂存、丢弃更改、加入 `.gitignore`、查看文件历史、复制路径、在资源管理器中显示
+- 文件右键菜单：与分支对比、暂存 / 取消暂存、丢弃更改、加入 `.gitignore`、查看文件历史、复制路径、在资源管理器中显示
 
 ### 提交前自动检查
 
@@ -77,6 +77,7 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 - 顶栏分支菜单分「本地 / 远程」两页，支持搜索、新建分支、检出、合并到当前分支、删除本地分支（仅已合并分支允许删除，未合并由 Git 拒绝）；远程分支可检出为本地分支或参与对比
 - 切换分支时若未提交改动会导致冲突，弹窗提供「取消 / 放弃改动并切换 / 暂存并切换」
 - 对比分支弹窗：选择基准与对比分支（基准可为 HEAD），展示领先 / 落后提交数、文件数与增删行数，按文件查看 diff，可交换对比方向；可将对比分支合并到当前分支，工作区有未提交改动时明确提示并禁用合并
+- 与分支对比文件：在「变更」「文件」或「历史」提交详情的文件列表右键选择「与分支对比」，挑选本地或远程分支，对比工作区当前文件（含未提交改动）与该分支最新提交中的同名文件；记住上次选择的分支，支持并排 / 行内切换与改动定位，并明确标注分支无此文件、工作区已删除、二进制或内容一致
 - 克隆后若停在 main、远端有 master 且本地没有 master，会直接询问是否「切到 master 并删除 main」；分支菜单也提供同样的一键整理
 - 顶栏提供「拉取 / 推送」，无 upstream 的分支显示「发布分支」并自动 `push -u origin`；推送前检查不落后远端且无未完成合并；常见 Git 英文报错会翻译为中文可执行提示，并可在提示条中展开原文
 - 后台每 3 分钟静默抓取远端引用，窗口重新获得焦点时自动刷新本地状态，`F5` 手动刷新
@@ -101,8 +102,9 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 
 ### 自动更新
 
-- 基于 `electron-updater`，更新源为 GitHub Releases；启动约 6 秒后及之后每 4 小时静默检查，发现新版本后台自动下载
-- 下载完成后顶栏出现「重启更新 vX.Y.Z」按钮，点击后静默安装并重启；未点击时正常退出应用也会自动安装
+- 基于 `electron-updater`，启动约 6 秒后及之后每 4 小时静默检查；发现新版本后台下载，顶栏显示「正在下载 vX.Y.Z · N%」，下载完成后变为「重启更新 vX.Y.Z」，点击后静默安装并重启；未点击时正常退出应用也会自动安装
+- 更新源优先走 GitHub 加速镜像（`ghproxy.net`），失败自动回退 GitHub 直连；可用环境变量 `GITGUI_UPDATE_FEED` 指定自定义更新源（多个地址用逗号分隔，按顺序回退）
+- 「更多 → 检查更新」可手动检查，并提示已是最新版本、正在下载或失败原因
 
 ## 界面预览
 
@@ -121,14 +123,20 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 | ![分支菜单](docs/screenshots/readme-branch.png) | ![对比分支](docs/screenshots/readme-compare.png) |
 | 本地 / 远程分支、新建、检出、合并与删除 | 领先落后统计、文件 diff 与一键合并 |
 
+![与分支对比](docs/screenshots/readme-file-compare.png)
+
+文件与分支对比：右键任意文件，选择分支后对照工作区当前内容与分支最新提交。
+
 ![冲突解决](docs/screenshots/readme-conflict.png)
 
 冲突解决：逐块选择本地 / 远端 / 保留双方，全部选定后完成合并，取消则回滚。
 
 ## 下载安装
 
-1. 前往 [Releases](https://github.com/zzxiang007/GitGUI/releases) 下载最新安装包 `GitGUI-<version>-setup-x64.exe`
-2. 运行安装程序，选择安装目录（默认 `C:\Program Files\GitGUI`，所有用户可用）
+1. 前往 [Releases](https://github.com/zzxiang007/GitGUI/releases) 下载最新安装包：
+   - Windows：`GitGUI-<version>-win-x64-setup.exe`
+   - Linux（AppImage）：`GitGUI-<version>-linux-x86_64.AppImage`，赋予可执行权限后直接运行
+2. Windows 运行安装程序，选择安装目录（默认 `C:\Program Files\GitGUI`，所有用户可用）；Linux 后续版本通过 AppImage 内置更新器自动升级
 3. 启动 GitGUI，通过「打开仓库」（`Ctrl+O`）或「克隆仓库」（`Ctrl+Shift+O`）开始使用
 
 **系统要求**：Windows 10 / 11 x64，已安装 Git 并加入 `PATH`。
@@ -139,7 +147,10 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 
 - 首次启动进入欢迎页：打开已有仓库、克隆远程仓库（支持 `https://` 与 `git@` 地址）或从最近仓库继续
 - 顶栏左侧显示当前仓库与分支，居中切换「变更 / 历史 / 文件」三个视图，右侧为拉取 / 推送 / 更多菜单与窗口控制按钮
-- 更多菜单：仓库统计、抓取、在资源管理器中打开、关闭仓库
+- 点击左上角 Logo 打开关于 GitGUI：名称、版本、检查更新与重置偏好设置
+- 更多菜单：抓取、仓库统计、在资源管理器中打开、关闭仓库
+- 变更 / 历史 / 文件三个视图的分栏宽度均可拖拽调整，双击分隔线恢复默认
+- 资源管理器与历史详情支持完整文件预览与语法高亮
 - 所有确认操作（丢弃更改、删除本地分支、放弃改动并切换、放弃未完成合并）均使用应用内确认弹窗
 
 ### 快捷键
@@ -168,7 +179,7 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，全中文界面，�
 | 打包 | electron-builder + NSIS（自绘安装器脚本 `build/installer.nsi`） |
 | 包管理 | pnpm |
 
-界面字体使用系统自带 Segoe UI / Microsoft YaHei UI，等宽内容使用 Consolas。
+界面字体使用内置的 Source Sans 3 与 Noto Sans SC，等宽内容使用内置的 Source Code Pro；完整文件预览由 highlight.js 提供语法高亮。
 
 ## 项目结构
 
@@ -180,7 +191,7 @@ GitGUI/
 │  ├─ renderer/        Vue 界面：视图、弹窗、菜单、状态管理、样式
 │  └─ shared/          主进程与渲染进程共享类型
 ├─ build/              应用图标、NSIS 安装器脚本、安装器素材与文件夹选择器
-├─ scripts/            安装器资源生成脚本
+├─ scripts/            安装器资源与文件图标生成脚本
 ├─ docs/screenshots/   README 界面截图
 ├─ electron.vite.config.ts
 ├─ package.json
@@ -205,25 +216,36 @@ pnpm typecheck  # vue-tsc 类型检查
 
 ## 构建与发布
 
+版本号遵循 SemVer（`主版本.次版本.补丁版本`，如 `0.1.0`、`0.1.1`）。每次出包默认递增补丁版本，并同步更新 README 顶部版本徽章；需要升次版本或主版本时使用 `node scripts/dist.mjs win --minor`（或 `--major`，`linux` 同理）；需要同版本重复构建时使用 `node scripts/dist.mjs win --no-bump`（或 `linux`）。
+
+Windows（在 Windows 上执行）：
+
 ```powershell
 $env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'
 $env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-builder-binaries/'
 $env:CSC_IDENTITY_AUTO_DISCOVERY='false'
-pnpm dist
+pnpm dist          # 等价于 pnpm dist:win，先递增补丁版本再构建
+```
+
+Linux（在 Linux 环境执行）：
+
+```bash
+pnpm dist:linux    # 先递增补丁版本，再构建 AppImage
 ```
 
 产物位于 `dist/`：
 
-- `GitGUI-<version>-setup-x64.exe`：NSIS 安装包
-- `win-unpacked/`：免安装目录
-- `latest.yml`、`*.blockmap`：自动更新元数据
+- `GitGUI-<version>-win-x64-setup.exe`：Windows NSIS 安装包
+- `GitGUI-<version>-linux-x86_64.AppImage`：Linux AppImage
+- `win-unpacked/`：Windows 免安装目录
+- Windows 更新元数据 `latest.yml` + `.blockmap`；Linux 更新元数据 `latest-linux.yml` + `.blockmap`
 
 发布新版本：
 
-1. 修改 `package.json` 的 `version`
-2. 执行 `pnpm dist`
-3. 打标签 `vX.Y.Z` 并推送
-4. 创建 GitHub Release 并上传安装包、`.blockmap` 与 `latest.yml`（三个文件缺一不可，否则自动更新不可用）
+1. 执行 `pnpm dist`（或 `pnpm dist:linux`），脚本会自动把 `package.json` 的版本按 SemVer 递增（默认补丁版本，如 `0.1.0` → `0.1.1`）
+2. 使用与 `package.json` 一致的版本打标签 `vX.Y.Z` 并推送
+3. 创建 GitHub Release（必须正式发布，不能是草稿或预发布），上传该平台安装包与更新元数据：Windows 上传 `GitGUI-<version>-win-x64-setup.exe`、`latest.yml`（`.blockmap` 建议一并上传）；Linux 上传 `GitGUI-<version>-linux-x86_64.AppImage`、`latest-linux.yml`
+4. 客户端通过 `releases/latest/download/latest.yml`（Linux 为 `latest-linux.yml`）检查更新，因此**每次新 Release 都必须带上对应平台的更新元数据**；只上传安装包不会触发自动升级
 
 ## 常见问题
 
@@ -237,11 +259,11 @@ pnpm dist
 安装包未做代码签名，SmartScreen 提示属正常现象，点击「更多信息 → 仍要运行」。
 
 **自动更新没有生效？**
-确认对应 Release 已正式发布（非草稿），且同时上传了安装包、`.blockmap` 与 `latest.yml`。
+确认对应 Release 已正式发布（非草稿、非预发布）、版本号高于当前安装版本，且已上传安装包与 `latest.yml`（Linux 为 `latest-linux.yml`）；也可在「左上角 Logo → 检查更新」查看失败原因。Linux 自动更新仅对 AppImage 生效。
 
 **是否依赖单独安装的 Git？**
 是，GitGUI 直接调用本机 Git，请确保 `git` 命令在 `PATH` 中可用。
 
 ## 声明
 
-本项目为个人自用工具，仓库暂未附带开源许可证。Electron、Vue、electron-builder、electron-updater、pdfjs-dist 等归各自作者所有。
+本项目为个人自用工具，仓库暂未附带开源许可证。Electron、Vue、electron-builder、electron-updater、pdfjs-dist、highlight.js、Source Sans 3、Source Code Pro、Noto Sans SC 等归各自作者所有（highlight.js 为 BSD-3-Clause，Source Sans 3、Source Code Pro、Noto Sans SC 为 SIL OFL 1.1）；文件图标由本项目 `scripts/sync-file-icons.mjs` 自行绘制生成。
