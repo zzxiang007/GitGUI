@@ -1,10 +1,16 @@
 ; GitGUI 自定义 NSIS 安装程序：极简白底桌面风格，随包 HarmonyOS Sans SC 字体
 Unicode true
+!pragma warning disable 8000
+!addplugindir /x86-unicode "${BUILD_RESOURCES_DIR}\plugins"
 ManifestDPIAware true
 Caption "GitGUI 安装"
 UninstallCaption "卸载 GitGUI"
 Icon "${MUI_ICON}"
 UninstallIcon "${MUI_UNICON}"
+
+; 自绘页面自己控制标题栏文字，去掉 NSIS 自动追加的 Installing / Completed 状态后缀
+LangString ^InstallingSubCaption 1033 ": 正在安装"
+LangString ^CompletedSubCaption 1033 ": 安装完成"
 
 Var newStartMenuLink
 Var oldStartMenuLink
@@ -49,6 +55,14 @@ Var hImgTmp
 Var chosenDir
 Var launchChecked
 Var autoInstall
+Var fontsLoaded
+Var hProgFill
+Var hProgPct
+Var progPct
+Var progX
+Var progY
+Var progW
+Var progH
 
 !macro SCALE OUT VAL
   IntOp $tmp ${VAL} * $dpi
@@ -91,8 +105,12 @@ Var autoInstall
   System::Call 'gdi32::AddFontResourceExW(w "$PLUGINSDIR\HarmonyOS-Sans-SC-Medium.ttf", i 0x10, p 0)i'
 !macroend
 
-; 仅在展示安装页的实例里加载字体；Bold 推迟到点击“更改位置”时（picker 自己读取字体文件）
+; 仅在首次展示安装相关页面时加载字体；Bold 推迟到点击“更改位置”时（picker 自己读取字体文件）
 Function LoadFonts
+  ${If} $fontsLoaded == "1"
+    Return
+  ${EndIf}
+  StrCpy $fontsLoaded "1"
   !insertmacro LOAD_FONT_BODY
 FunctionEnd
 
@@ -117,13 +135,20 @@ Function .onInit
   ${LogSet} on
   Call InitVisualStyle
 
+  ; 内外层实例统一 64 位注册表视图，避免安装信息落到 WOW6432Node 导致卸载找不到安装目录
+  !insertmacro check64BitAndSetRegView
   ${IfNot} ${UAC_IsInnerInstance}
     Delete "$TEMP\GitGUI-setup-state.ini"
-    !insertmacro check64BitAndSetRegView
     !insertmacro ALLOW_ONLY_ONE_INSTALLER_INSTANCE
   ${EndIf}
 
   !insertmacro initMultiUserCustom
+
+  ${If} ${Silent}
+    Call DoInstall
+    SetErrorLevel 0
+    Quit
+  ${EndIf}
 
   StrCpy $autoInstall "0"
   ${If} ${UAC_IsInnerInstance}
@@ -150,8 +175,7 @@ Function InitVisualStyle
   System::Call 'kernel32::ActivateActCtx(p r1, *p .r2)i'
 FunctionEnd
 
-!macro LAYOUT_WINDOW_BODY
-  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 9)i'
+!macro MEASURE_WINDOW_BODY
   System::Call 'user32::GetDC(p 0)p.r0'
   System::Call 'gdi32::GetDeviceCaps(p r0, i 88)i.r1'
   System::Call 'user32::ReleaseDC(p 0, p r0)'
@@ -182,6 +206,21 @@ FunctionEnd
   System::Call 'user32::ShowWindow(p $0, i 0)i'
   GetDlgItem $0 $HWNDPARENT 3
   System::Call 'user32::ShowWindow(p $0, i 0)i'
+  ; 隐藏 MUI 在页脚上方的 1px 分隔线（id=-1），自绘整页时它会横穿页面中部
+  GetDlgItem $0 $HWNDPARENT -1
+  ${If} $0 != 0
+    System::Call 'user32::ShowWindow(p $0, i 0)i'
+  ${EndIf}
+!macroend
+
+!macro LAYOUT_WINDOW_BODY
+  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
+  !insertmacro MEASURE_WINDOW_BODY
+!macroend
+
+!macro SHOW_PAGE_READY
+  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 5)i'
+  System::Call 'user32::RedrawWindow(p $HWNDPARENT, p 0, p 0, i 0x181)i'
 !macroend
 
 Function LayoutWindow
@@ -194,9 +233,8 @@ FunctionEnd
 
 ; ---------- 安装页 ----------
 Function nsInstallPagePre
+  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
   ${If} $autoInstall == "1"
-    ; 提权后的内层实例：窗口保持隐藏，跳过安装页进入执行页
-    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
     Abort
   ${EndIf}
   InitPluginsDir
@@ -237,6 +275,7 @@ Function nsInstallPagePre
 
   StrCpy $chosenDir "$INSTDIR"
   Call UpdateInstallPathText
+  !insertmacro SHOW_PAGE_READY
   nsDialogs::Show
 FunctionEnd
 
@@ -310,18 +349,119 @@ Function nsInstallPageLeave
   ${EndIf}
   StrCpy $installMode all
   SetShellVarContext all
+  ; 切页前先隐藏窗口，进度页绘制完成后再显示，避免闪出原生 instfiles 灰页
+  ShowWindow $HWNDPARENT ${SW_HIDE}
 FunctionEnd
 
-; ---------- 安装执行（本地安装很快，不展示一闪而过的进度页，装完直接进完成页） ----------
-Function nsInstFilesPre
-FunctionEnd
-
-Function nsInstFilesShow
+; ---------- 安装进度页（与其他页面一致的 nsDialogs 纯自定义页） ----------
+Function nsProgressPagePre
   System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
+  InitPluginsDir
+  Call LoadFonts
+  File /oname=$PLUGINSDIR\installer-progress.bmp "${BUILD_RESOURCES_DIR}\installer-progress.bmp"
+  File /oname=$PLUGINSDIR\installer-finish.bmp "${BUILD_RESOURCES_DIR}\installer-finish.bmp"
+  File /oname=$PLUGINSDIR\check-on.bmp "${BUILD_RESOURCES_DIR}\check-on.bmp"
+  File /oname=$PLUGINSDIR\check-off.bmp "${BUILD_RESOURCES_DIR}\check-off.bmp"
+  File /oname=$PLUGINSDIR\btn-primary-done.bmp "${BUILD_RESOURCES_DIR}\btn-primary-done.bmp"
+
+  nsDialogs::Create 1018
+  Pop $dlgPage
+  !insertmacro MEASURE_WINDOW_BODY
+  Call PositionPageFull
   System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "GitGUI 安装")i'
+
+  !insertmacro ADD_BMP_RAW $hBg installer-progress.bmp 0 0 640 440
+
+  !insertmacro SCALE $progX 180
+  !insertmacro SCALE $progY 244
+  !insertmacro SCALE $progW 280
+  !insertmacro SCALE $progH 6
+  System::Call 'user32::CreateWindowExW(i 0, w "Static", w "", i 0x50000000, i $progX, i $progY, i 0, i $progH, p $dlgPage, p 0, p 0, p 0)p.r1'
+  StrCpy $hProgFill $1
+  SetCtlColors $hProgFill "FFFFFF" "0a7aff"
+
+  !insertmacro SCALE $R6 60
+  !insertmacro SCALE $R7 256
+  !insertmacro SCALE $R8 520
+  !insertmacro SCALE $R9 22
+  System::Call 'user32::CreateWindowExW(i 0, w "Static", w "0%", i 0x50008281, i $R6, i $R7, i $R8, i $R9, p $dlgPage, p 0, p 0, p 0)p.r1'
+  StrCpy $hProgPct $1
+  CreateFont $R0 "HarmonyOS Sans SC" "9" "500"
+  SendMessage $hProgPct ${WM_SETFONT} $R0 1
+  SetCtlColors $hProgPct "6e6e73" "FFFFFF"
+  StrCpy $progPct "0"
+
+  ; 完成态控件提前创建并隐藏，安装完成后原地切换，避免切页闪烁
+  StrCpy $launchChecked "1"
+  !insertmacro ADD_BMP $hBtnCheck check-on.bmp 230 220 180 24
+  ${NSD_OnClick} $hBtnCheck OnToggleLaunch
+  !insertmacro ADD_BMP $hBtnDone btn-primary-done.bmp 276 384 88 32
+  ${NSD_OnClick} $hBtnDone OnFinishClick
+  System::Call 'user32::ShowWindow(p $hBtnCheck, i 0)i'
+  System::Call 'user32::ShowWindow(p $hBtnDone, i 0)i'
+  System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+
+  !insertmacro SHOW_PAGE_READY
+
+  ; 页面进入消息循环后由定时器启动后台安装线程，安装期间 UI 线程持续泵消息，进度实时刷新且不卡不闪
+  GetFunctionAddress $0 OnProgressShow
+  nsDialogs::CreateTimer $0 1
+  nsDialogs::Show
 FunctionEnd
 
-Function nsInstFilesLeave
+Function OnProgressShow
+  GetFunctionAddress $0 OnProgressShow
+  nsDialogs::KillTimer $0
+  GetFunctionAddress $0 ProgressWorker
+  BgWorker::CallAndWait
+  Call ShowInstallFinished
+FunctionEnd
+
+Function ProgressWorker
+  Call DoInstall
+FunctionEnd
+
+Function ShowInstallFinished
+  System::Call 'user32::ShowWindow(p $hProgFill, i 0)i'
+  System::Call 'user32::ShowWindow(p $hProgPct, i 0)i'
+  !insertmacro SCALE $R6 640
+  !insertmacro SCALE $R7 440
+  System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\installer-finish.bmp", i 0, i $R6, i $R7, i 0x10)p.r1'
+  System::Call 'user32::SendMessageW(p $hBg, i 0x172, p 0, p r1)i'
+  System::Call 'user32::ShowWindow(p $hBtnCheck, i 5)i'
+  System::Call 'user32::ShowWindow(p $hBtnDone, i 5)i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "GitGUI 安装: 安装完成")i'
+FunctionEnd
+
+; Nsis7z::ExtractWithCallback 回调：先弹出已完成字节数、再弹出总字节数
+Function InstallProgressCb
+  Pop $R0
+  Pop $R1
+  StrCpy $R2 0
+  ${If} $R1 > 0
+    ; 先缩到 KB 再乘 100，避免 已完成*100 在 32 位整数下溢出成负数
+    IntOp $R2 $R0 / 1024
+    IntOp $R3 $R1 / 1024
+    ${If} $R3 > 0
+      IntOp $R2 $R2 * 100
+      IntOp $R2 $R2 / $R3
+    ${Else}
+      StrCpy $R2 0
+    ${EndIf}
+  ${EndIf}
+  ${If} $R2 > 100
+    StrCpy $R2 100
+  ${EndIf}
+  ${If} $R2 == $progPct
+    Return
+  ${EndIf}
+  StrCpy $progPct $R2
+  IntOp $R3 $progW * $R2
+  IntOp $R3 $R3 / 100
+  System::Call 'user32::SetWindowPos(p $hProgFill, p 0, i $progX, i $progY, i $R3, i $progH, i 0x14)i'
+  System::Call 'gdi32::CreateRoundRectRgn(i 0, i 0, i $R3, i $progH, i $progH, i $progH)p.r4'
+  System::Call 'user32::SetWindowRgn(p $hProgFill, p r4, i 1)i'
+  SendMessage $hProgPct ${WM_SETTEXT} 0 "STR:$R2%"
 FunctionEnd
 
 ; 安装体只保留一份；执行页结束后 NSIS 自动进入完成页，无需再起辅助进程模拟点击
@@ -366,12 +506,27 @@ Function DoInstall
     SetCompress "${COMPRESS}"
   !endif
   !ifdef APP_64
-    Nsis7z::Extract "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
+    ${If} ${Silent}
+      Nsis7z::Extract "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
+    ${Else}
+      GetFunctionAddress $R9 InstallProgressCb
+      Nsis7z::ExtractWithCallback "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}" $R9
+      ; 收尾到 100%，避免整除取整停在 99%
+      StrCpy $progPct ""
+      Push 1048576
+      Push 1048576
+      Call InstallProgressCb
+    ${EndIf}
     Delete "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
   !endif
 
   WriteUninstaller "$INSTDIR\${UNINSTALL_FILENAME}"
 
+  ; 清理旧版本 installer 误写入 32 位注册表视图的安装信息
+  SetRegView 32
+  DeleteRegKey SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}"
+  SetRegView 64
   !insertmacro registryAddInstallInfo
   !insertmacro addStartMenuLink $keepShortcuts
   !insertmacro addDesktopLink $keepShortcuts
@@ -389,31 +544,7 @@ Function DoInstall
   ${endIf}
 FunctionEnd
 
-; ---------- 完成页 ----------
-Function nsFinishPagePre
-  InitPluginsDir
-  File /oname=$PLUGINSDIR\installer-finish.bmp "${BUILD_RESOURCES_DIR}\installer-finish.bmp"
-  File /oname=$PLUGINSDIR\check-on.bmp "${BUILD_RESOURCES_DIR}\check-on.bmp"
-  File /oname=$PLUGINSDIR\check-off.bmp "${BUILD_RESOURCES_DIR}\check-off.bmp"
-  File /oname=$PLUGINSDIR\btn-primary-done.bmp "${BUILD_RESOURCES_DIR}\btn-primary-done.bmp"
-
-  nsDialogs::Create 1018
-  Pop $dlgPage
-  Call LayoutWindow
-  Call PositionPageFull
-  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "GitGUI 安装")i'
-
-  !insertmacro ADD_BMP_RAW $hBg installer-finish.bmp 0 0 640 440
-
-  StrCpy $launchChecked "1"
-  !insertmacro ADD_BMP $hBtnCheck check-on.bmp 230 220 180 24
-  ${NSD_OnClick} $hBtnCheck OnToggleLaunch
-  !insertmacro ADD_BMP $hBtnDone btn-primary-done.bmp 276 384 88 32
-  ${NSD_OnClick} $hBtnDone OnFinishClick
-  System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
-  nsDialogs::Show
-FunctionEnd
-
+; ---------- 完成态（与进度页同一页面，无切页闪烁） ----------
 Function OnToggleLaunch
   ${If} $launchChecked == "1"
     StrCpy $launchChecked "0"
@@ -425,29 +556,18 @@ Function OnToggleLaunch
 FunctionEnd
 
 Function OnFinishClick
-  GetDlgItem $0 $HWNDPARENT 1
-  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x111, p 1, p $0)i'
-FunctionEnd
-
-Function nsFinishPageLeave
   ${If} $launchChecked == "1"
     ${StdUtils.ExecShellAsUser} $1 "$launchLink" "open" ""
   ${EndIf}
+  SetErrorLevel 0
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x10, p 0, p 0)i'
 FunctionEnd
 
 Page custom nsInstallPagePre nsInstallPageLeave
-PageEx instfiles
-  PageCallbacks nsInstFilesPre nsInstFilesShow nsInstFilesLeave
-PageExEnd
-Page custom nsFinishPagePre nsFinishPageLeave
+Page custom nsProgressPagePre
 
-; ---------- 安装 ----------
+; ---------- 静默安装（无分页流程） ----------
 Section "install" INSTALL_SECTION_ID
-  ${IfNot} ${Silent}
-    SetDetailsPrint none
-    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
-  ${EndIf}
-  Call DoInstall
 SectionEnd
 
 ; ---------- 卸载 ----------
@@ -473,7 +593,14 @@ Function un.onInit
     SetSilent silent
   ${EndIf}
 
+  ; 记录 NSIS 启动卸载器时传入的目录；注册表安装信息缺失时不能被默认路径覆盖，否则会删错目录、留下整个安装盘残留
+  StrCpy $R9 $INSTDIR
   !insertmacro initMultiUserCustom
+  ${If} $INSTDIR != $R9
+  ${AndIfNot} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+  ${AndIf} ${FileExists} "$R9\${UNINSTALL_FILENAME}"
+    StrCpy $INSTDIR $R9
+  ${EndIf}
 
   ${If} ${Silent}
     ${If} $installMode == "all"
@@ -498,6 +625,22 @@ FunctionEnd
   !insertmacro setLinkVars
   SetOutPath $TEMP
   RMDir /r $INSTDIR
+
+  ; 更新覆盖安装时旧卸载器带 /KEEP_APP_DATA 或 --updated，保留用户数据；普通卸载一并清理
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/KEEP_APP_DATA" $R1
+  ${If} ${Errors}
+    ${GetOptions} $R0 "--updated" $R1
+  ${EndIf}
+  ${If} ${Errors}
+    SetShellVarContext current
+    RMDir /r "$APPDATA\${APP_FILENAME}"
+    RMDir /r "$LOCALAPPDATA\${APP_FILENAME}"
+    ; electron-updater 默认下载缓存：%LOCALAPPDATA%\<应用名小写>-updater
+    RMDir /r "$LOCALAPPDATA\gitgui-updater"
+    SetShellVarContext all
+  ${EndIf}
+
   ${ifNot} ${isKeepShortcuts}
     WinShell::UninstAppUserModelId "${APP_ID}"
     !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
@@ -510,8 +653,22 @@ FunctionEnd
     !endif
   ${endIf}
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+
+  ; 64 位与 32 位（WOW6432Node）注册表视图下的安装/卸载信息都清掉
+  SetRegView 64
   DeleteRegKey SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}"
   DeleteRegKey SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}"
+  DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"
+  SetRegView 32
+  DeleteRegKey SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}"
+  DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"
+  ; HKCU\Software 不走 WOW64 重定向；旧版若把 32 位视图写进显式 WOW6432Node 路径也一并清掉
+  DeleteRegKey HKCU "Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}"
+  DeleteRegKey HKCU "Software\WOW6432Node\${APP_GUID}"
+  SetRegView 64
 !macroend
 
 Function un.nsUnPagePre
@@ -559,6 +716,7 @@ Function un.nsUnPagePre
   !insertmacro ADD_BMP $hBtnInstall btn-danger-uninstall.bmp 326 384 88 32
   ${NSD_OnClick} $hBtnInstall un.OnUnInstallClick
   System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+  !insertmacro SHOW_PAGE_READY
   nsDialogs::Show
 FunctionEnd
 
@@ -598,6 +756,7 @@ Function un.nsUnDonePre
   !insertmacro ADD_BMP $hBtnDone btn-primary-done.bmp 276 384 88 32
   ${NSD_OnClick} $hBtnDone un.OnUnDoneClick
   System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+  !insertmacro SHOW_PAGE_READY
   nsDialogs::Show
 FunctionEnd
 

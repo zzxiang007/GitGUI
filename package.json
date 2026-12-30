@@ -1,14 +1,18 @@
 {
   "name": "GitGUI",
   "productName": "GitGUI",
-  "version": "0.1.0",
+  "version": "0.1.14",
   "description": "轻量级 Git 客户端",
   "main": "./out/main/index.js",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "dist": "pnpm build && electron-builder --win nsis --x64 --publish never",
+    "dist": "node scripts/dist.mjs win",
+    "dist:win": "node scripts/dist.mjs win",
+    "dist:linux": "node scripts/dist.mjs linux",
+    "version:bump": "node scripts/version.mjs",
+    "icons:sync": "node scripts/sync-file-icons.mjs",
     "start": "electron-vite preview",
     "typecheck": "vue-tsc --noEmit"
   },
@@ -56,16 +60,34 @@
       "packElevateHelper": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "artifactName": "GitGUI-${version}-setup-${arch}.${ext}",
+      "artifactName": "GitGUI-${version}-win-${arch}-setup.${ext}",
       "script": "installer.nsi"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "executableName": "gitgui",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "GitGUI-${version}-linux-${arch}.${ext}"
     }
   },
   "devDependencies": {
+    "@fontsource-variable/noto-sans-sc": "6.0.1",
+    "@fontsource-variable/source-code-pro": "6.0.2",
+    "@fontsource-variable/source-sans-3": "6.0.1",
     "@types/node": "^22.5.0",
     "@vitejs/plugin-vue": "^5.1.3",
     "electron": "^33.0.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
+    "highlight.js": "11.13.0",
     "pdfjs-dist": "4.10.38",
     "typescript": "^5.6.2",
     "vite": "^5.4.8",

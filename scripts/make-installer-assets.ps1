@@ -1,8 +1,11 @@
 param(
   [string]$OutDir = (Join-Path $PSScriptRoot '..\build'),
-  [string]$Version = '0.1.0'
+  [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Version) {
+  $Version = (Get-Content (Join-Path $PSScriptRoot '..\package.json') -Raw | ConvertFrom-Json).version
+}
 Add-Type -AssemblyName System.Drawing
 $OutDir = (Resolve-Path $OutDir).Path
 $iconPath = Join-Path $OutDir 'icon.png'
@@ -242,11 +245,20 @@ Paste-Bmp $g 'btn-primary-done.bmp' 552 768 176 64
 Save-Preview $cv.Bmp 'installer-preview-finish.png' | Out-Null
 $g.Dispose(); $cv.Bmp.Dispose()
 
+# ---------- 3) 安装进度页（进度条填充由安装器动态绘制） ----------
+$cv = New-Page 96
+$g = $cv.G
+Draw-Text $g '正在安装 GitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
+Fill-Round $g 360 488 560 12 6 ([System.Drawing.ColorTranslator]::FromHtml('#ececf1'))
+Save-Bmp $cv.Bmp 'installer-progress.bmp' | Out-Null
+Save-Preview $cv.Bmp 'installer-preview-progress.png' | Out-Null
+$g.Dispose(); $cv.Bmp.Dispose()
+
 # ---------- 4) 卸载确认页 ----------
 $cv = New-Page 96
 $g = $cv.G
 Draw-Text $g '卸载 GitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
-Draw-Text $g '将移除程序与快捷方式，仓库与 Git 配置不受影响。' 'Regular' 9.5 $C.Ink3 140 402 1000 44 'Center' 'Center'
+Draw-Text $g '将移除程序、快捷方式、缓存与应用数据，仓库与 Git 配置不受影响。' 'Regular' 9.5 $C.Ink3 140 402 1000 44 'Center' 'Center'
 Save-Bmp $cv.Bmp 'installer-uninstall.bmp' | Out-Null
 Paste-Bmp $g 'btn-secondary-cancel.bmp' 452 768 176 64
 Paste-Bmp $g 'btn-danger-uninstall.bmp' 652 768 176 64
@@ -257,6 +269,7 @@ $g.Dispose(); $cv.Bmp.Dispose()
 $cv = New-Page 96
 $g = $cv.G
 Draw-Text $g '已卸载 GitGUI' 'Semibold' 21 $C.Ink 140 332 1000 72 'Center' 'Center'
+Draw-Text $g '程序、快捷方式、缓存与应用数据已全部移除。' 'Regular' 9.5 $C.Ink3 140 402 1000 44 'Center' 'Center'
 Save-Bmp $cv.Bmp 'installer-uninstalled.bmp' | Out-Null
 Paste-Bmp $g 'btn-primary-done.bmp' 552 768 176 64
 Save-Preview $cv.Bmp 'installer-preview-uninstalled.png' | Out-Null
