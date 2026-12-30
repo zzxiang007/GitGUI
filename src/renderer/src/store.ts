@@ -1,0 +1,2324 @@
+import { computed, reactive, watch } from 'vue'
+import type {
+  BranchInfo,
+  CommitDetail,
+  CommitFile,
+  CommitSummary,
+  ConfirmRequest,
+  ConfirmResult,
+  ConflictChoice,
+  ConflictPayload,
+  DiffResult,
+  FileEntry,
+  FileResolution,
+  PrecommitStep,
+  RemoteBranchInfo,
+  RepoStatus,
+  StatsData,
+  ViewName,
+  UpdateState
+} from '@shared/types'
+
+export interface ToastMsg {
+  msg: string
+  err?: boolean
+}
+
+export interface FileRow {
+  key: string
+  path: string
+  name: string
+  dir: string
+  staged: boolean
+  untracked: boolean
+  file: FileEntry
+}
+
+function splitPath(p: string): { name: string; dir: string } {
+  const i = p.lastIndexOf('/')
+  return i < 0 ? { name: p, dir: '' } : { name: p.slice(i + 1), dir: p.slice(0, i) }
+}
+
+export interface CtxMenuState {
+  x: number
+  y: number
+  keys: string[]
+}
+
+export const state = reactive({
+  booted: false,
+  status: null as RepoStatus | null,
+  recent: [] as { path: string; name: string; lastOpened: number }[],
+  view: 'changes' as ViewName,
+  fileFilter: '',
+  selectedKeys: [] as string[],
+  activeKey: null as string | null,
+  anchorKey: null as string | null,
+  diffText: '',
+  diffBinary: false,
+  diffNote: '',
+  diffLoading: false,
+  diffSeq: 0,
+  commits: [] as CommitSummary[],
+  commitsLoaded: false,
+  commitFilter: '',
+  selectedCommit: null as string | null,
+  detail: null as CommitDetail | null,
+  detailLoading: false,
+  detailSeq: 0,
+  detailFilter: '',
+  detailFile: null as string | null,
+  detailDiffText: '',
+  detailDiffBinary: false,
+  detailDiffNote: '',
+  detailDiffLoading: false,
+  detailDiffSeq: 0,
+  branches: [] as BranchInfo[],
+  branchMenu: false,
+  repoMenu: false,
+  moreMenu: false,
+  diffMode: (localStorage.getItem('gitgui.diffMode') === 'split' ? 'split' : 'inline') as 'inline' | 'split',
+  commitTitle: '',
+  commitScope: '',
+  commitDesc: '',
+  commitType: 'feat',
+  commitTypeMenu: false,
+  busy: false,
+  stats: null as StatsData | null,
+  statsOpen: false,
+  statsLoading: false,
+  statsError: '',
+  toast: null as ToastMsg | null,
+  cloneModal: false,
+  cloneDir: '',
+  folderPickerTarget: null as null | 'open' | 'clone',
+  pickerStart: '',
+  conflictPayload: null as ConflictPayload | null,
+  conflictBusy: false,
+  ctxMenu: null as CtxMenuState | null,
+  maximized: false,
+  update: { status: 'idle', version: '', percent: 0 } as UpdateState,
+  confirmReq: null as ConfirmRequest | null,
+  refsTab: 'local' as 'local' | 'remote',
+  remoteBranches: [] as RemoteBranchInfo[],
+  historyPath: null as string | null,
+  explorerPath: null as string | null,
+  fsRev: 0,
+  hunkBusy: false,
+  commitPhase: '' as '' | 'pull' | 'checks' | 'commit',
+  precommitSteps: [] as PrecommitStep[],
+  precommitExpanded: false,
+  precommitNotice: '',
+  precommitResumePaths: [] as string[]
+})
+
+let confirmResolve: ((r: ConfirmResult | null) => void) | null = null
+
+/** 自定义确认 / 输入弹窗，返回用户点击的动作与输入值 */
+export function askConfirm(req: ConfirmRequest): Promise<ConfirmResult | null> {
+  if (confirmResolve) {
+    const prev = confirmResolve
+    confirmResolve = null
+    prev(null)
+  }
+  state.ctxMenu = null
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  state.confirmReq = req
+  return new Promise<ConfirmResult | null>((resolve) => {
+    confirmResolve = resolve
+  })
+}
+
+export function answerConfirm(key: string | null, value?: string): void {
+  const r = confirmResolve
+  confirmResolve = null
+  state.confirmReq = null
+  if (r) r(key ? { key, value } : null)
+}
+
+let toastTimer: number | undefined
+
+export function toast(msg: string, err = false): void {
+  state.toast = { msg, err }
+  if (toastTimer) window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(
+    () => {
+      state.toast = null
+    },
+    err ? 5000 : 2200
+  )
+}
+
+export function errText(e: unknown): string {
+  const m = String((e as { message?: string } | null)?.message ?? e ?? '未知错误')
+  const i = m.lastIndexOf('Error: ')
+  return i >= 0 ? m.slice(i + 7) : m
+}
+
+export function relativeTime(input: number | string): string {
+  const t = typeof input === 'number' ? input : new Date(input).getTime()
+  const diff = Date.now() - t
+  if (diff < 60_000) return '刚刚'
+  const m = Math.floor(diff / 60_000)
+  if (m < 60) return `${m} 分钟前`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} 小时前`
+  const d = Math.floor(h / 24)
+  if (d < 30) return `${d} 天前`
+  const dt = new Date(t)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+
+export const totalChanges = computed(() => {
+  const s = state.status
+  return s ? s.staged.length + s.unstaged.length : 0
+})
+
+export const visibleStaged = computed<FileRow[]>(() => {
+  const s = state.status
+  if (!s) return []
+  const q = state.fileFilter.trim().toLowerCase()
+  return s.staged
+    .filter((f) => !q || f.path.toLowerCase().includes(q))
+    .map((f) => {
+      const sp = splitPath(f.path)
+      return { key: 's:' + f.path, path: f.path, name: sp.name, dir: sp.dir, staged: true, untracked: false, file: f }
+    })
+})
+
+export const visibleUnstaged = computed<FileRow[]>(() => {
+  const s = state.status
+  if (!s) return []
+  const q = state.fileFilter.trim().toLowerCase()
+  return s.unstaged
+    .filter((f) => !q || f.path.toLowerCase().includes(q))
+    .map((f) => {
+      const sp = splitPath(f.path)
+      return { key: 'u:' + f.path, path: f.path, name: sp.name, dir: sp.dir, staged: false, untracked: f.status === '?', file: f }
+    })
+})
+
+export const visibleRows = computed<FileRow[]>(() => [...visibleStaged.value, ...visibleUnstaged.value])
+
+export const selectedSet = computed(() => new Set(state.selectedKeys))
+
+export const selectedRows = computed<FileRow[]>(() => {
+  if (!state.selectedKeys.length) return []
+  const set = new Set(state.selectedKeys)
+  return visibleRows.value.filter((r) => set.has(r.key))
+})
+
+export const activeRow = computed<FileRow | null>(() => {
+  if (!state.activeKey) return null
+  return visibleRows.value.find((r) => r.key === state.activeKey) ?? null
+})
+
+/** 提交被阻断的原因；为空表示当前允许提交 */
+export const commitBlockReason = computed(() => {
+  const s = state.status
+  if (!s) return ''
+  if (s.detached) return '当前处于游离 HEAD，请先切换到分支'
+  if (s.pending || state.conflictPayload) return '请先处理当前合并或冲突'
+  if (state.busy) {
+    if (state.commitPhase === 'pull') return '正在拉取远程更新…'
+    if (state.commitPhase === 'checks') return '正在执行提交前检查…'
+    if (state.commitPhase === 'commit') return '正在提交…'
+    return '正在处理，请稍候'
+  }
+  if (!s.staged.length) return '请先勾选文件并暂存'
+  if (!state.commitTitle.trim()) return '请填写提交说明'
+  return ''
+})
+
+export const canCommit = computed(() => !!state.status && !commitBlockReason.value)
+
+export const visibleCommits = computed<CommitSummary[]>(() => {
+  const q = state.commitFilter.trim().toLowerCase()
+  if (!q) return state.commits
+  return state.commits.filter(
+    (c) =>
+      c.subject.toLowerCase().includes(q) ||
+      c.author.toLowerCase().includes(q) ||
+      c.shortHash.toLowerCase().startsWith(q) ||
+      c.hash.startsWith(q) ||
+      c.refs.some((r) => r.name.toLowerCase().includes(q))
+  )
+})
+
+export const visibleDetailFiles = computed<CommitFile[]>(() => {
+  const files = state.detail?.files ?? []
+  const q = state.detailFilter.trim().toLowerCase()
+  return !q ? files : files.filter((f) => f.path.toLowerCase().includes(q))
+})
+
+export const activeDetailFile = computed<CommitFile | null>(() => {
+  const files = state.detail?.files ?? []
+  return files.find((f) => f.path === state.detailFile) ?? null
+})
+
+export const pendingUnmergedCount = computed(() => {
+  const s = state.status
+  if (!s) return 0
+  return s.unstaged.filter((f) => f.status === 'U').length + s.staged.filter((f) => f.status === 'U').length
+})
+
+function normalizeChangesSelection(): void {
+  const rows = visibleRows.value
+  if (!rows.length) {
+    state.selectedKeys = []
+    state.activeKey = null
+    state.anchorKey = null
+    return
+  }
+  const keys = new Set(rows.map((r) => r.key))
+  state.selectedKeys = state.selectedKeys.filter((k) => keys.has(k))
+  if (!state.selectedKeys.length) state.selectedKeys = [rows[0].key]
+  if (!state.activeKey || !keys.has(state.activeKey)) state.activeKey = state.selectedKeys[0]
+  if (!state.anchorKey || !keys.has(state.anchorKey)) state.anchorKey = state.activeKey
+}
+
+watch(
+  () => state.fileFilter,
+  () => {
+    if (!state.status) return
+    const before = state.activeKey
+    normalizeChangesSelection()
+    if (state.activeKey !== before) void loadDiff()
+  }
+)
+
+let precommitListenerBound = false
+
+function bindPrecommitProgress(): void {
+  if (precommitListenerBound) return
+  precommitListenerBound = true
+  window.api.onPrecommitProgress((step) => {
+    if (!state.busy || state.commitPhase !== 'checks') return
+    const i = state.precommitSteps.findIndex((s) => s.id === step.id && s.id !== 'pull')
+    if (i >= 0) state.precommitSteps.splice(i, 1, step)
+    else state.precommitSteps.push(step)
+  })
+}
+
+export function installUpdate(): void {
+  window.api.installUpdate()
+}
+
+export function checkUpdate(): void {
+  window.api.checkUpdate()
+}
+
+export async function boot(): Promise<void> {
+  try {
+    bindPrecommitProgress()
+    const data = await window.api.startup()
+    state.recent = data.recent
+    const startupView: ViewName =
+      data.view === 'history' ? 'history' : data.view === 'explorer' ? 'explorer' : 'changes'
+    state.view = startupView
+    if (data.status) await applyOpen(data.status, false)
+    if (data.view === 'stats') {
+      state.statsOpen = true
+      if (data.status) void loadStats()
+    }
+    if (data.open === 'branch') {
+      state.branchMenu = true
+      await loadBranches()
+    } else if (data.open === 'type') {
+      state.commitTypeMenu = true
+    } else if (data.open === 'more') {
+      state.moreMenu = true
+    } else if (data.open === 'repo') {
+      state.repoMenu = true
+    } else if (data.open === 'open') {
+      state.pickerStart = data.dir || ''
+      state.folderPickerTarget = 'open'
+    } else if (data.open === 'conflict') {
+      state.conflictPayload = DEMO_CONFLICT
+    } else if (data.open === 'confirm') {
+      state.confirmReq = {
+        title: '切换到 release/1.0',
+        message: '当前有未提交的改动，切换前需要先放弃这些改动。',
+        detail: '放弃后将永久删除所有未提交改动与未跟踪文件，无法恢复。',
+        actions: [
+          { key: 'cancel', text: '取消', style: 'ghost' },
+          { key: 'discard', text: '放弃改动并切换', style: 'danger' }
+        ]
+      }
+    }
+    if (data.status) {
+      if (state.view === 'history') await loadCommits()
+      if (data.tab === 'remote') state.refsTab = 'remote'
+    }
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.booted = true
+  }
+}
+
+export async function applyOpen(status: RepoStatus, resetView = true): Promise<void> {
+  state.status = status
+  if (resetView) state.view = 'changes'
+  state.fileFilter = ''
+  state.selectedKeys = []
+  state.activeKey = null
+  state.anchorKey = null
+  state.diffSeq++
+  clearWorkDiff()
+  state.diffText = ''
+  state.diffBinary = false
+  state.diffNote = ''
+  state.diffLoading = false
+  state.commits = []
+  state.commitsLoaded = false
+  state.commitFilter = ''
+  state.selectedCommit = null
+  state.detail = null
+  state.detailFilter = ''
+  state.detailFile = null
+  state.detailDiffSeq++
+  state.detailDiffText = ''
+  state.detailDiffBinary = false
+  state.detailDiffNote = ''
+  state.detailDiffLoading = false
+  detailCache.clear()
+  detailDiffCache.clear()
+  resetStatsState()
+  state.commitTitle = ''
+  state.commitScope = ''
+  state.commitDesc = ''
+  state.commitType = 'feat'
+  state.commitTypeMenu = false
+  state.commitPhase = ''
+  state.precommitSteps = []
+  state.precommitExpanded = false
+  state.precommitNotice = ''
+  state.precommitResumePaths = []
+  state.historyPath = null
+  state.explorerPath = null
+  state.refsTab = 'local'
+  state.remoteBranches = []
+  state.statsOpen = false
+  if (confirmResolve) {
+    const r = confirmResolve
+    confirmResolve = null
+    r(null)
+  }
+  state.confirmReq = null
+  state.ctxMenu = null
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  normalizeChangesSelection()
+  await loadDiff()
+  scheduleStatsPrefetch(600)
+}
+
+export async function refresh(): Promise<void> {
+  if (!state.status) return
+  try {
+    statusGen++
+    const st = await window.api.status()
+    if (statusEqual(state.status, st)) {
+      normalizeChangesSelection()
+      return
+    }
+    state.status = st
+    clearWorkDiff()
+    normalizeChangesSelection()
+    await loadDiff()
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+/** 手动刷新（F5）：只重新扫描本地状态与当前已加载列表，不联网；远端同步交给抓取 */
+export async function manualRefresh(): Promise<void> {
+  if (!state.status) return
+  await refresh()
+  state.commitsLoaded = false
+  if (state.view === 'history') await loadCommits()
+  if (state.statsOpen) await loadStats()
+  else scheduleStatsPrefetch(600)
+  toast('已刷新')
+}
+
+let diffBusy = false
+let diffAgain = false
+let diffWaiters: (() => void)[] = []
+let diffSlowTimer: number | undefined
+
+function clearSlowTimer(which: 'diff' | 'detailDiff'): void {
+  if (which === 'diff' && diffSlowTimer !== undefined) {
+    window.clearTimeout(diffSlowTimer)
+    diffSlowTimer = undefined
+  } else if (which === 'detailDiff' && ddSlowTimer !== undefined) {
+    window.clearTimeout(ddSlowTimer)
+    ddSlowTimer = undefined
+  }
+}
+
+const workDiffCache = new Map<string, DiffResult>()
+let workDiffGen = 0
+let diffPrefetchTimer: number | undefined
+let diffPrefetchBusy = false
+let workDiffInflight = new Map<string, { gen: number; promise: Promise<DiffResult> }>()
+
+/** 同一文件同一代次的 diff 请求只发一次：预取与点击共享同一个 Promise */
+function fetchWorkDiff(row: FileRow): Promise<DiffResult> {
+  const key = diffKey(row)
+  const hit = workDiffInflight.get(key)
+  if (hit && hit.gen === workDiffGen) return hit.promise
+  const gen = workDiffGen
+  const promise = window.api.diffFile(row.path, row.staged, row.untracked)
+  workDiffInflight.set(key, { gen, promise })
+  promise
+    .catch(() => {})
+    .finally(() => {
+      const cur = workDiffInflight.get(key)
+      if (cur && cur.promise === promise) workDiffInflight.delete(key)
+    })
+  return promise
+}
+
+function clearWorkDiff(): void {
+  workDiffGen++
+  workDiffCache.clear()
+  workDiffInflight = new Map()
+}
+
+/** 只让被暂存/取消暂存的文件缓存失效，其他文件的 diff 继续复用 */
+function invalidateWorkDiff(paths?: string[]): void {
+  workDiffGen++
+  if (!paths) {
+    workDiffCache.clear()
+    workDiffInflight = new Map()
+    return
+  }
+  for (const p of paths) {
+    workDiffCache.delete('s:' + p)
+    workDiffCache.delete('u:' + p)
+    workDiffInflight.delete('s:' + p)
+    workDiffInflight.delete('u:' + p)
+  }
+}
+
+function diffKey(row: FileRow): string {
+  return (row.staged ? 's:' : 'u:') + row.path
+}
+
+function cachePut<T>(map: Map<string, T>, key: string, value: T, limit: number): void {
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > limit) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
+export function cancelPrefetch(): void {
+  if (diffPrefetchTimer !== undefined) {
+    window.clearTimeout(diffPrefetchTimer)
+    diffPrefetchTimer = undefined
+  }
+}
+
+export function prefetchDiff(row: FileRow): void {
+  if (!state.status || state.busy || state.conflictPayload) return
+  const key = diffKey(row)
+  if (workDiffCache.has(key)) return
+  cancelPrefetch()
+  diffPrefetchTimer = window.setTimeout(() => {
+    diffPrefetchTimer = undefined
+    if (diffPrefetchBusy || diffBusy || state.busy || !state.status) return
+    if (workDiffCache.has(key)) return
+    const gen = workDiffGen
+    diffPrefetchBusy = true
+    fetchWorkDiff(row)
+      .then((res) => {
+        if (gen === workDiffGen) cachePut(workDiffCache, key, res, 80)
+      })
+      .catch(() => {})
+      .finally(() => {
+        diffPrefetchBusy = false
+      })
+  }, 110)
+}
+
+let commitPrefetchTimer: number | undefined
+let commitPrefetchHash: string | null = null
+const commitPrefetching = new Set<string>()
+
+export function cancelCommitPrefetch(): void {
+  if (commitPrefetchTimer !== undefined) {
+    window.clearTimeout(commitPrefetchTimer)
+    commitPrefetchTimer = undefined
+  }
+  commitPrefetchHash = null
+}
+
+/** 悬停或键盘移动时预热某条提交的详情与首个文件 diff，点击/方向键切换时直接命中缓存 */
+export function prefetchCommit(hash: string): void {
+  if (!state.status || state.busy || !hash || hash === state.selectedCommit) return
+  const cachedDetail = detailCache.get(hash)
+  if (cachedDetail && detailDiffCache.has(hash + ':' + (cachedDetail.files[0]?.path ?? ''))) return
+  if (commitPrefetchHash === hash || commitPrefetching.has(hash)) return
+  cancelCommitPrefetch()
+  commitPrefetchHash = hash
+  commitPrefetchTimer = window.setTimeout(() => {
+    commitPrefetchTimer = undefined
+    commitPrefetchHash = null
+    if (state.busy || commitPrefetching.has(hash)) return
+    commitPrefetching.add(hash)
+    fetchDetail(hash)
+      .then((d) => {
+        cachePut(detailCache, d.hash, d, 200)
+        const first = d.files[0]?.path
+        if (!first) return
+        const key = d.hash + ':' + first
+        if (detailDiffCache.has(key)) return
+        return fetchDetailDiff(d.hash, first).then((res) => cachePut(detailDiffCache, key, res, 120))
+      })
+      .catch(() => {})
+      .finally(() => {
+        commitPrefetching.delete(hash)
+      })
+  }, 120)
+}
+
+export function loadDiff(): Promise<void> {
+  cancelPrefetch()
+  state.diffSeq++
+  const row = activeRow.value
+  if (row) {
+    const hit = workDiffCache.get(diffKey(row))
+    if (hit) {
+      clearSlowTimer('diff')
+      state.diffText = hit.text
+      state.diffBinary = hit.binary
+      state.diffNote = hit.note ?? ''
+      state.diffLoading = false
+      return Promise.resolve()
+    }
+  }
+  return new Promise<void>((resolve) => {
+    diffWaiters.push(resolve)
+    if (diffBusy) {
+      diffAgain = true
+      return
+    }
+    void drainDiff()
+  })
+}
+
+async function drainDiff(): Promise<void> {
+  diffBusy = true
+  try {
+    while (true) {
+      diffAgain = false
+      const seq = state.diffSeq
+      const row = activeRow.value
+      const waiters = diffWaiters
+      diffWaiters = []
+      clearSlowTimer('diff')
+      try {
+        if (!row) {
+          state.diffText = ''
+          state.diffBinary = false
+          state.diffNote = ''
+          state.diffLoading = false
+        } else {
+          const key = diffKey(row)
+          const hit = workDiffCache.get(key)
+          if (hit) {
+            if (seq === state.diffSeq) {
+              state.diffText = hit.text
+              state.diffBinary = hit.binary
+              state.diffNote = hit.note ?? ''
+              state.diffLoading = false
+            }
+          } else {
+            const gen = workDiffGen
+            diffSlowTimer = window.setTimeout(() => {
+              diffSlowTimer = undefined
+              if (seq === state.diffSeq) state.diffLoading = true
+            }, 140)
+            const res = await fetchWorkDiff(row)
+            if (gen === workDiffGen) cachePut(workDiffCache, key, res, 80)
+            clearSlowTimer('diff')
+            if (seq === state.diffSeq) {
+              state.diffText = res.text
+              state.diffBinary = res.binary
+              state.diffNote = res.note ?? ''
+              state.diffLoading = false
+            }
+          }
+        }
+      } catch (e) {
+        clearSlowTimer('diff')
+        if (seq === state.diffSeq) {
+          state.diffText = ''
+          state.diffBinary = false
+          state.diffNote = ''
+          state.diffLoading = false
+          toast(errText(e), true)
+        }
+      } finally {
+        for (const w of waiters) w()
+      }
+      if (!diffAgain) break
+    }
+  } finally {
+    diffBusy = false
+  }
+}
+
+export function activateRow(key: string, ev?: MouseEvent): void {
+  const rows = visibleRows.value
+  const row = rows.find((r) => r.key === key)
+  if (!row) return
+  state.ctxMenu = null
+  if (ev?.shiftKey && state.anchorKey) {
+    const i0 = rows.findIndex((r) => r.key === state.anchorKey)
+    const i1 = rows.findIndex((r) => r.key === key)
+    if (i0 >= 0 && i1 >= 0) {
+      const [a, b] = i0 <= i1 ? [i0, i1] : [i1, i0]
+      const range = rows.slice(a, b + 1).map((r) => r.key)
+      state.selectedKeys = Array.from(new Set([...state.selectedKeys, ...range]))
+      const changed = state.activeKey !== key
+      state.activeKey = key
+      if (changed) void loadDiff()
+      return
+    }
+  }
+  if (ev && (ev.ctrlKey || ev.metaKey)) {
+    if (state.selectedKeys.includes(key)) {
+      state.selectedKeys = state.selectedKeys.filter((k) => k !== key)
+      if (!state.selectedKeys.length) {
+        state.selectedKeys = [key]
+        state.anchorKey = key
+      } else if (state.activeKey === key) {
+        state.activeKey = state.selectedKeys[state.selectedKeys.length - 1]
+        void loadDiff()
+      }
+      return
+    }
+    state.selectedKeys = [...state.selectedKeys, key]
+    state.activeKey = key
+    state.anchorKey = key
+    void loadDiff()
+    return
+  }
+  if (state.activeKey === key && state.selectedKeys.length === 1 && state.selectedKeys[0] === key) return
+  state.selectedKeys = [key]
+  state.activeKey = key
+  state.anchorKey = key
+  void loadDiff()
+}
+
+export function moveActive(delta: number): void {
+  const rows = visibleRows.value
+  if (!rows.length) return
+  const idx = rows.findIndex((r) => r.key === state.activeKey)
+  const j = idx < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, idx + Math.round(delta)))
+  const row = rows[j]
+  state.ctxMenu = null
+  if (row.key === state.activeKey && state.selectedKeys.length === 1 && state.selectedKeys[0] === row.key) return
+  state.selectedKeys = [row.key]
+  state.activeKey = row.key
+  state.anchorKey = row.key
+  void loadDiff()
+}
+
+let opChain: Promise<void> = Promise.resolve()
+let pendingOps = 0
+let statusGen = 0
+
+function sortFiles(list: FileEntry[]): FileEntry[] {
+  return list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+}
+
+function optimisticMove(paths: string[], toStaged: boolean): void {
+  const st = state.status
+  if (!st || !paths.length) return
+  const set = new Set(paths)
+  if (toStaged) {
+    const moving: FileEntry[] = []
+    const rest: FileEntry[] = []
+    for (const f of st.unstaged) {
+      if (set.has(f.path)) moving.push(f)
+      else rest.push(f)
+    }
+    if (!moving.length) return
+    const byPath = new Map(st.staged.map((f) => [f.path, f]))
+    for (const f of moving) byPath.set(f.path, { ...f, status: f.status === '?' ? 'A' : f.status })
+    st.unstaged = rest
+    st.staged = sortFiles([...byPath.values()])
+  } else {
+    const moving: FileEntry[] = []
+    const rest: FileEntry[] = []
+    for (const f of st.staged) {
+      if (set.has(f.path)) moving.push(f)
+      else rest.push(f)
+    }
+    if (!moving.length) return
+    const byPath = new Map(st.unstaged.map((f) => [f.path, f]))
+    for (const f of moving) byPath.set(f.path, { ...f, status: f.status === 'A' ? '?' : f.status })
+    st.staged = rest
+    st.unstaged = sortFiles([...byPath.values()])
+  }
+}
+
+async function syncStatus(): Promise<void> {
+  if (!state.status || pendingOps > 0) return
+  const gen = statusGen
+  try {
+    const st = await window.api.status()
+    if (!state.status || pendingOps > 0 || gen !== statusGen) return
+    if (statusEqual(state.status, st)) {
+      normalizeChangesSelection()
+      return
+    }
+    state.status = st
+    clearWorkDiff()
+    normalizeChangesSelection()
+    void loadDiff()
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+function enqueue(op: () => Promise<void>): Promise<void> {
+  pendingOps++
+  const run = async (): Promise<void> => {
+    try {
+      await op()
+    } finally {
+      pendingOps--
+      if (pendingOps === 0) void syncStatus()
+    }
+  }
+  opChain = opChain.then(run, run)
+  return opChain
+}
+
+async function mutateWithCursor(apply: () => void, run: () => Promise<void>, changedPaths?: string[]): Promise<void> {
+  if (!state.status) return
+  statusGen++
+  const rows = visibleRows.value
+  const idx = Math.max(0, rows.findIndex((r) => r.key === state.activeKey))
+  apply()
+  const next = visibleRows.value
+  if (next.length) {
+    const pick = next[Math.min(idx, next.length - 1)]
+    state.selectedKeys = [pick.key]
+    state.activeKey = pick.key
+    state.anchorKey = pick.key
+  } else {
+    state.selectedKeys = []
+    state.activeKey = null
+    state.anchorKey = null
+  }
+  invalidateWorkDiff(changedPaths)
+  void loadDiff()
+  try {
+    await run()
+  } catch (e) {
+    statusGen++
+    toast(errText(e), true)
+  }
+}
+
+export function toggleStageKey(key: string): Promise<void> {
+  return enqueue(async () => {
+    const row = visibleRows.value.find((r) => r.key === key)
+    if (!row) return
+    const staged = row.staged
+    await mutateWithCursor(
+      () => optimisticMove([row.path], !staged),
+      () => (staged ? window.api.unstage([row.path]) : window.api.stage([row.path])),
+      [row.path]
+    )
+  })
+}
+
+export function toggleStageSelection(): Promise<void> {
+  return enqueue(async () => {
+    const rows = selectedRows.value
+    if (!rows.length) return
+    const staged = rows.filter((r) => r.staged).map((r) => r.path)
+    const unstaged = rows.filter((r) => !r.staged).map((r) => r.path)
+    await mutateWithCursor(
+      () => {
+        if (staged.length) optimisticMove(staged, false)
+        if (unstaged.length) optimisticMove(unstaged, true)
+      },
+      async () => {
+        if (staged.length) await window.api.unstage(staged)
+        if (unstaged.length) await window.api.stage(unstaged)
+      },
+      [...staged, ...unstaged]
+    )
+  })
+}
+
+export function stageAll(): Promise<void> {
+  return enqueue(async () => {
+    const st = state.status
+    if (!st || !st.unstaged.length) return
+    const paths = st.unstaged.map((f) => f.path)
+    await mutateWithCursor(
+      () => optimisticMove(paths, true),
+      () => window.api.stage(paths),
+      paths
+    )
+  })
+}
+
+export function unstageAll(): Promise<void> {
+  return enqueue(async () => {
+    const st = state.status
+    if (!st || !st.staged.length) return
+    const paths = st.staged.map((f) => f.path)
+    await mutateWithCursor(
+      () => optimisticMove(paths, false),
+      () => window.api.unstage(paths),
+      paths
+    )
+  })
+}
+
+export function stagePaths(paths: string[]): Promise<void> {
+  if (!paths.length) return Promise.resolve()
+  state.ctxMenu = null
+  return enqueue(() =>
+    mutateWithCursor(
+      () => optimisticMove(paths, true),
+      () => window.api.stage(paths),
+      paths
+    )
+  )
+}
+
+export function unstagePaths(paths: string[]): Promise<void> {
+  if (!paths.length) return Promise.resolve()
+  state.ctxMenu = null
+  return enqueue(() =>
+    mutateWithCursor(
+      () => optimisticMove(paths, false),
+      () => window.api.unstage(paths),
+      paths
+    )
+  )
+}
+
+/** 丢弃未暂存的改动：先确认，再恢复工作区文件或删除未跟踪文件 */
+export async function discardChanges(paths: string[]): Promise<void> {
+  state.ctxMenu = null
+  if (state.busy) return
+  const unique = [...new Set(paths)]
+  if (!unique.length) return
+  const st = state.status
+  if (st && (st.pending || state.conflictPayload)) {
+    toast('请先处理当前合并或冲突，再丢弃改动', true)
+    return
+  }
+  const untracked = new Set((st?.unstaged ?? []).filter((f) => f.status === '?').map((f) => f.path))
+  const untrackedCount = unique.filter((p) => untracked.has(p)).length
+  const listText =
+    unique.length === 1
+      ? unique[0]
+      : `${unique.slice(0, 4).join('、')}${unique.length > 4 ? ` 等 ${unique.length} 个文件` : ''}`
+  const ans = await askConfirm({
+    title: unique.length === 1 ? '丢弃更改' : `丢弃 ${unique.length} 个文件的更改`,
+    message: `未暂存的改动将被永久丢弃，无法恢复。${untrackedCount ? `其中 ${untrackedCount} 个未跟踪文件会被直接删除。` : ''}`,
+    detail: listText,
+    actions: [
+      { key: 'cancel', text: '取消', style: 'ghost' },
+      { key: 'discard', text: '丢弃更改', style: 'danger' }
+    ]
+  })
+  if (!ans || ans.key !== 'discard' || state.busy) return
+  state.busy = true
+  try {
+    await window.api.discard(unique)
+    state.fsRev++
+    await afterHeadChange()
+    toast(unique.length === 1 ? `已丢弃 ${unique[0]} 的更改` : `已丢弃 ${unique.length} 个文件的更改`)
+  } catch (e) {
+    toast(errText(e), true)
+    await refresh()
+  } finally {
+    state.busy = false
+  }
+}
+
+/** 组合最终提交标题：类型前缀 + 可选模块 + 提交说明（如 feat(diff): 说明） */
+export function commitMessageTitle(): string {
+  const title = state.commitTitle.trim()
+  const scope = state.commitScope.trim().replace(/[()]/g, '')
+  if (!state.commitType) return title
+  return `${state.commitType}${scope ? `(${scope})` : ''}: ${title}`
+}
+
+export function setCommitType(code: string): void {
+  state.commitType = code
+  state.commitTypeMenu = false
+}
+
+function upsertPullStep(status: PrecommitStep['status'], output?: string): void {
+  const step: PrecommitStep = { id: 'pull', label: '拉取', status, ...(output ? { output } : {}) }
+  const i = state.precommitSteps.findIndex((s) => s.id === 'pull')
+  if (i >= 0) state.precommitSteps.splice(i, 1, step)
+  else state.precommitSteps.unshift(step)
+}
+
+async function restorePrecommitStaged(paths: string[], prefix: string): Promise<void> {
+  state.precommitResumePaths = []
+  if (!paths.length || !state.status) return
+  try {
+    const available = new Set([...state.status.staged, ...state.status.unstaged].map((f) => f.path))
+    const toStage = paths.filter((p) => available.has(p))
+    if (toStage.length) {
+      await window.api.stage(toStage)
+      await refresh()
+    }
+    const missing = paths.filter((p) => !(state.status?.staged ?? []).some((f) => f.path === p))
+    state.precommitSteps = []
+    state.precommitNotice = missing.length
+      ? `${prefix}，但部分暂存文件未恢复：${missing[0]}${missing.length > 1 ? ` 等 ${missing.length} 个` : ''}`
+      : `${prefix}，暂存文件已恢复，请重新点击提交`
+    toast(state.precommitNotice, missing.length > 0)
+  } catch (e) {
+    state.precommitNotice = `${prefix}，但恢复暂存文件失败：${errText(e)}`
+    toast(state.precommitNotice, true)
+  }
+}
+
+/** 提交前依次校验文件与说明 → 拉取远程 → 格式化/代码检查 → 提交，任一步失败都中止提交 */
+export async function doCommit(): Promise<void> {
+  const s = state.status
+  if (!s || state.busy) return
+  if (s.detached) {
+    toast('当前处于游离 HEAD，请先切换到分支再提交', true)
+    return
+  }
+  if (s.pending || state.conflictPayload) {
+    toast('请先处理当前合并或冲突，再提交', true)
+    return
+  }
+  if (!s.staged.length) {
+    toast('请先勾选文件并暂存，再提交', true)
+    return
+  }
+  if (!state.commitTitle.trim()) {
+    toast('请填写提交说明', true)
+    return
+  }
+  const title = commitMessageTitle()
+  const stagedPaths = s.staged.map((f) => f.path)
+  state.busy = true
+  state.precommitSteps = []
+  state.precommitExpanded = false
+  state.precommitNotice = ''
+  try {
+    // 1. 提交前必须拉取：已关联远端的分支自动拉取，冲突或失败即中止提交
+    if (s.upstream && !s.unborn) {
+      state.commitPhase = 'pull'
+      upsertPullStep('running')
+      const pr = await window.api.pull()
+      if (pr.needsResolve) {
+        upsertPullStep('fail', '拉取出现冲突，请先解决')
+        state.precommitResumePaths = stagedPaths
+        state.conflictPayload = pr.needsResolve
+        state.precommitNotice = '远端有新提交，请先解决拉取冲突，再重新提交'
+        return
+      }
+      if (!pr.ok) {
+        const msg = pr.error || '请检查网络后重试'
+        upsertPullStep('fail', msg)
+        state.precommitNotice = `拉取失败，已中止提交：${msg}`
+        toast(`提交前拉取失败：${msg}`, true)
+        return
+      }
+      if (pr.warning) {
+        upsertPullStep('fail', pr.warning)
+        state.precommitNotice = pr.warning
+        toast(pr.warning, true)
+        await refresh()
+        return
+      }
+      upsertPullStep('pass')
+      await refresh()
+      const cur = state.status
+      if (!cur) return
+      const available = new Set([...cur.staged, ...cur.unstaged].map((f) => f.path))
+      const toRestage = stagedPaths.filter((p) => available.has(p))
+      if (toRestage.length) {
+        try {
+          await window.api.stage(toRestage)
+          await refresh()
+        } catch (e) {
+          state.precommitNotice = `拉取后恢复暂存文件失败：${errText(e)}`
+          toast(state.precommitNotice, true)
+          return
+        }
+      }
+      const missing = stagedPaths.filter((p) => !(state.status?.staged ?? []).some((f) => f.path === p))
+      if (missing.length) {
+        state.precommitNotice = `拉取后部分暂存文件未恢复：${missing[0]}${missing.length > 1 ? ` 等 ${missing.length} 个` : ''}`
+        toast(state.precommitNotice, true)
+        return
+      }
+    } else {
+      state.precommitSteps = [
+        { id: 'pull', label: '拉取', status: 'skip', output: '当前分支未关联远程，无需拉取' }
+      ]
+    }
+
+    // 2. 提交前检查：格式化脚本（存在部分暂存文件时跳过以免带入未选改动）、lint、typecheck
+    const cur2 = state.status
+    if (!cur2 || !cur2.staged.length) {
+      state.precommitNotice = '暂存文件已变更，请重新确认后提交'
+      toast(state.precommitNotice, true)
+      return
+    }
+    const stagedNow = cur2.staged.map((f) => f.path)
+    const stagedSet = new Set(stagedNow)
+    const skipFormat = cur2.unstaged.some((f) => stagedSet.has(f.path))
+    state.commitPhase = 'checks'
+    const report = await window.api.precommitChecks(stagedNow, skipFormat)
+    const pullStep = state.precommitSteps.find((x) => x.id === 'pull')
+    state.precommitSteps = [...(pullStep ? [pullStep] : []), ...report.steps]
+    if (!report.ok || report.restageError) {
+      state.precommitExpanded = true
+      const failed = report.steps.find((x) => x.status === 'fail')
+      state.precommitNotice = report.restageError
+        ? `格式化后重新暂存失败：${report.restageError}`
+        : `提交前检查未通过：${failed?.label ?? '请查看详情'}`
+      toast(state.precommitNotice, true)
+      await refresh()
+      return
+    }
+    state.precommitExpanded = false
+    await refresh()
+    if (!state.status || !state.status.staged.length) {
+      state.precommitNotice = '暂存文件已变更，请重新确认后提交'
+      toast(state.precommitNotice, true)
+      return
+    }
+
+    // 3. 提交
+    state.commitPhase = 'commit'
+    const res = await window.api.commit(title, state.commitDesc)
+    if (!res.ok) {
+      toast(res.error || '提交失败', true)
+      return
+    }
+    const branch = state.status.branch
+    const passed = report.steps.filter((x) => x.status === 'pass').length
+    state.commitTitle = ''
+    state.commitScope = ''
+    state.commitDesc = ''
+    state.commitType = 'feat'
+    state.commitTypeMenu = false
+    state.commitsLoaded = false
+    state.precommitSteps = []
+    state.precommitNotice = ''
+    state.precommitExpanded = false
+    state.precommitResumePaths = []
+    toast(passed ? `已提交到 ${branch} · 已通过 ${passed} 项检查` : `已提交到 ${branch}`)
+    await refresh()
+    if (state.view === 'history') await loadCommits()
+    if (state.statsOpen) await loadStats()
+    else scheduleStatsPrefetch(400)
+  } catch (e) {
+    state.precommitNotice = `提交失败：${errText(e)}`
+    toast(state.precommitNotice, true)
+  } finally {
+    state.busy = false
+    state.commitPhase = ''
+  }
+}
+
+/** 按块暂存 / 取消暂存后保持当前文件选中 */
+export async function applyHunk(staged: boolean, patch: string, filePath: string): Promise<void> {
+  if (state.hunkBusy || state.busy) return
+  state.hunkBusy = true
+  try {
+    const res = await window.api.applyHunk(filePath, staged, patch)
+    if (!res.ok) {
+      toast(res.error || '应用失败', true)
+      return
+    }
+    await refresh()
+    const rows = visibleRows.value
+    const prefer = staged ? 'u:' + filePath : 's:' + filePath
+    const alt = staged ? 's:' + filePath : 'u:' + filePath
+    const key = rows.some((r) => r.key === prefer) ? prefer : rows.some((r) => r.key === alt) ? alt : null
+    if (key) {
+      state.selectedKeys = [key]
+      state.activeKey = key
+      state.anchorKey = key
+      await loadDiff()
+    }
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.hunkBusy = false
+  }
+}
+
+export async function ignorePaths(paths: string[]): Promise<void> {
+  if (!paths.length) return
+  state.ctxMenu = null
+  try {
+    const res = await window.api.ignorePaths(paths)
+    if (!res.ok) {
+      toast(res.error || '写入 .gitignore 失败', true)
+      return
+    }
+    await refresh()
+    toast(paths.length === 1 ? `已将 ${paths[0]} 加入 .gitignore` : `已将 ${paths.length} 项加入 .gitignore`)
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+export function setDiffMode(mode: 'inline' | 'split'): void {
+  state.diffMode = mode
+  localStorage.setItem('gitgui.diffMode', mode)
+}
+
+export function openStatsModal(): void {
+  state.moreMenu = false
+  state.repoMenu = false
+  state.branchMenu = false
+  state.ctxMenu = null
+  state.statsOpen = true
+  if (!state.stats || statsLoadedKey !== statsKey()) void loadStats()
+}
+
+export function closeStatsModal(): void {
+  state.statsOpen = false
+}
+
+export function setView(v: ViewName): void {
+  state.view = v
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  state.ctxMenu = null
+  state.commitTypeMenu = false
+  if (v === 'history' && !state.commitsLoaded) void loadCommits()
+}
+
+const detailDiffCache = new Map<string, DiffResult>()
+const detailCache = new Map<string, CommitDetail>()
+const detailInflight = new Map<string, Promise<CommitDetail>>()
+const detailDiffInflight = new Map<string, Promise<DiffResult>>()
+
+function fetchDetail(hash: string): Promise<CommitDetail> {
+  let p = detailInflight.get(hash)
+  if (!p) {
+    p = window.api.commitDetail(hash)
+    detailInflight.set(hash, p)
+    p.catch(() => {})
+    p.finally(() => {
+      if (detailInflight.get(hash) === p) detailInflight.delete(hash)
+    })
+  }
+  return p
+}
+
+function fetchDetailDiff(hash: string, filePath: string): Promise<DiffResult> {
+  const key = hash + ':' + filePath
+  let p = detailDiffInflight.get(key)
+  if (!p) {
+    p = window.api.commitFileDiff(hash, filePath)
+    detailDiffInflight.set(key, p)
+    p.catch(() => {})
+    p.finally(() => {
+      if (detailDiffInflight.get(key) === p) detailDiffInflight.delete(key)
+    })
+  }
+  return p
+}
+
+export async function loadCommits(): Promise<void> {
+  try {
+    state.commits = await window.api.commits(300, state.historyPath ?? undefined)
+    state.commitsLoaded = true
+    if (!state.commits.length) {
+      state.selectedCommit = null
+      state.detail = null
+      state.detailFile = null
+      return
+    }
+    if (!state.selectedCommit || !state.commits.some((c) => c.hash === state.selectedCommit)) {
+      state.selectedCommit = state.commits[0].hash
+      state.detailFilter = ''
+    }
+    await loadDetail()
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+/** 查看某个文件的提交历史（历史页只显示改动过该文件的提交） */
+export async function showFileHistory(path: string): Promise<void> {
+  state.ctxMenu = null
+  if (!state.status) return
+  state.historyPath = path
+  state.commitFilter = ''
+  state.commits = []
+  state.commitsLoaded = false
+  state.selectedCommit = null
+  state.detail = null
+  state.detailFile = null
+  state.view = 'history'
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  await loadCommits()
+}
+
+export async function clearFileHistory(): Promise<void> {
+  if (!state.historyPath) return
+  state.historyPath = null
+  state.commitFilter = ''
+  state.commits = []
+  state.commitsLoaded = false
+  state.selectedCommit = null
+  state.detail = null
+  state.detailFile = null
+  await loadCommits()
+}
+
+export async function openPendingResolve(): Promise<void> {
+  if (state.busy) return
+  state.busy = true
+  try {
+    const res = await window.api.pendingAction()
+    if (res.needsResolve) {
+      state.conflictPayload = res.needsResolve
+      return
+    }
+    if (!res.ok) toast(res.error || '打开冲突失败', true)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+const PENDING_TEXT: Record<string, string> = {
+  merge: '合并',
+  revert: '撤销',
+  'cherry-pick': '拣选',
+  rebase: '变基'
+}
+
+export async function finishPendingAction(): Promise<void> {
+  if (state.busy || !state.status) return
+  const p = state.status.pending
+  if (!p) return
+  state.busy = true
+  try {
+    const res = await window.api.finishPending()
+    if (!res.ok) {
+      toast(res.error || `${PENDING_TEXT[p] || '操作'}未能完成`, true)
+      await refresh()
+      return
+    }
+    await afterHeadChange()
+    state.commitsLoaded = false
+    if (state.view === 'history') await loadCommits()
+    toast(p === 'merge' ? '已完成合并提交' : p === 'revert' ? '已完成撤销提交' : p === 'cherry-pick' ? '已完成拣选提交' : '操作已完成')
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+export async function abortPendingAction(): Promise<void> {
+  if (state.busy || !state.status) return
+  const p = state.status.pending
+  if (!p) return
+  const label = PENDING_TEXT[p] || '操作'
+  const ans = await askConfirm({
+    title: `放弃${label}`,
+    message: `放弃后，本次${label}已写入工作区的内容会被清除并回到操作前。`,
+    actions: [
+      { key: 'cancel', text: '取消', style: 'ghost' },
+      { key: 'abort', text: `放弃${label}`, style: 'danger' }
+    ]
+  })
+  if (!ans || ans.key !== 'abort' || state.busy) return
+  state.busy = true
+  try {
+    const res = await window.api.abortPending()
+    if (!res.ok) {
+      toast(res.error || `放弃${label}失败`, true)
+      return
+    }
+    await afterHeadChange()
+    toast(`已放弃${label}并还原`)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+export async function selectCommit(hash: string): Promise<void> {
+  if (state.selectedCommit === hash) return
+  state.selectedCommit = hash
+  state.detailFilter = ''
+  await loadDetail()
+}
+
+let detailBusy = false
+let detailAgain = false
+let detailWaiters: (() => void)[] = []
+let ddBusy = false
+let ddAgain = false
+let ddWaiters: (() => void)[] = []
+let ddSlowTimer: number | undefined
+
+export function loadDetail(): Promise<void> {
+  state.detailSeq++
+  const hash = state.selectedCommit
+  const cached = hash ? detailCache.get(hash) : undefined
+  if (cached) {
+    cachePut(detailCache, cached.hash, cached, 200)
+    state.detailLoading = false
+    state.detail = cached
+    state.detailFile = cached.files[0]?.path ?? null
+    state.detailDiffSeq++
+    clearSlowTimer('detailDiff')
+    state.detailDiffText = ''
+    state.detailDiffBinary = false
+    state.detailDiffNote = ''
+    state.detailDiffLoading = false
+    if (state.detailFile) void loadDetailDiff()
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    detailWaiters.push(resolve)
+    if (detailBusy) {
+      detailAgain = true
+      return
+    }
+    void drainDetail()
+  })
+}
+
+async function drainDetail(): Promise<void> {
+  detailBusy = true
+  try {
+    while (true) {
+      detailAgain = false
+      const seq = state.detailSeq
+      const hash = state.selectedCommit
+      const waiters = detailWaiters
+      detailWaiters = []
+      state.detailDiffSeq++
+      clearSlowTimer('detailDiff')
+      state.detailDiffLoading = false
+      state.detailDiffText = ''
+      state.detailDiffBinary = false
+      state.detailDiffNote = ''
+      if (!hash) {
+        state.detail = null
+        state.detailFile = null
+        state.detailLoading = false
+      } else {
+        const cached = detailCache.get(hash)
+        if (cached) {
+          cachePut(detailCache, cached.hash, cached, 200)
+          if (seq === state.detailSeq) {
+            state.detailLoading = false
+            state.detail = cached
+            state.detailFile = cached.files[0]?.path ?? null
+            if (state.detailFile) void loadDetailDiff()
+          }
+        } else {
+          state.detailLoading = true
+          try {
+            const d = await fetchDetail(hash)
+            cachePut(detailCache, d.hash, d, 200)
+            if (seq === state.detailSeq) {
+              state.detail = d
+              state.detailFile = d.files[0]?.path ?? null
+              state.detailLoading = false
+              if (state.detailFile) void loadDetailDiff()
+            }
+          } catch (e) {
+            if (seq === state.detailSeq) {
+              state.detail = null
+              state.detailFile = null
+              state.detailLoading = false
+              toast(errText(e), true)
+            }
+          }
+        }
+      }
+      for (const w of waiters) w()
+      if (!detailAgain) break
+    }
+  } finally {
+    detailBusy = false
+  }
+}
+
+export function loadDetailDiff(): Promise<void> {
+  state.detailDiffSeq++
+  const d = state.detail
+  const p = state.detailFile
+  if (!d || !p) {
+    clearSlowTimer('detailDiff')
+    state.detailDiffText = ''
+    state.detailDiffBinary = false
+    state.detailDiffNote = ''
+    state.detailDiffLoading = false
+    return Promise.resolve()
+  }
+  const key = d.hash + ':' + p
+  const hit = detailDiffCache.get(key)
+  if (hit) {
+    clearSlowTimer('detailDiff')
+    state.detailDiffText = hit.text
+    state.detailDiffBinary = hit.binary
+    state.detailDiffNote = hit.note ?? ''
+    state.detailDiffLoading = false
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    ddWaiters.push(resolve)
+    if (ddBusy) {
+      ddAgain = true
+      return
+    }
+    void drainDetailDiff()
+  })
+}
+
+async function drainDetailDiff(): Promise<void> {
+  ddBusy = true
+  try {
+    while (true) {
+      ddAgain = false
+      const seq = state.detailDiffSeq
+      const d = state.detail
+      const p = state.detailFile
+      const waiters = ddWaiters
+      ddWaiters = []
+      clearSlowTimer('detailDiff')
+      if (!d || !p) {
+        state.detailDiffText = ''
+        state.detailDiffBinary = false
+        state.detailDiffNote = ''
+        state.detailDiffLoading = false
+        for (const w of waiters) w()
+        if (!ddAgain) break
+        continue
+      }
+      const key = d.hash + ':' + p
+      const hit = detailDiffCache.get(key)
+      if (hit) {
+        if (seq === state.detailDiffSeq) {
+          state.detailDiffText = hit.text
+          state.detailDiffBinary = hit.binary
+          state.detailDiffNote = hit.note ?? ''
+          state.detailDiffLoading = false
+        }
+        for (const w of waiters) w()
+        if (!ddAgain) break
+        continue
+      }
+      ddSlowTimer = window.setTimeout(() => {
+        ddSlowTimer = undefined
+        if (seq === state.detailDiffSeq) state.detailDiffLoading = true
+      }, 140)
+      try {
+        const res = await fetchDetailDiff(d.hash, p)
+        detailDiffCache.set(key, res)
+        if (detailDiffCache.size > 120) {
+          const oldest = detailDiffCache.keys().next().value
+          if (oldest) detailDiffCache.delete(oldest)
+        }
+        clearSlowTimer('detailDiff')
+        if (seq === state.detailDiffSeq) {
+          state.detailDiffText = res.text
+          state.detailDiffBinary = res.binary
+          state.detailDiffNote = res.note ?? ''
+          state.detailDiffLoading = false
+        }
+      } catch (e) {
+        clearSlowTimer('detailDiff')
+        if (seq === state.detailDiffSeq) {
+          state.detailDiffText = ''
+          state.detailDiffBinary = false
+          state.detailDiffNote = ''
+          state.detailDiffLoading = false
+          toast(errText(e), true)
+        }
+      } finally {
+        for (const w of waiters) w()
+      }
+      if (!ddAgain) break
+    }
+  } finally {
+    ddBusy = false
+  }
+}
+
+export function selectDetailFile(path: string): void {
+  if (state.detailFile === path) return
+  state.detailFile = path
+  void loadDetailDiff()
+}
+
+export function moveDetailFile(delta: number): void {
+  const files = visibleDetailFiles.value
+  if (!files.length) return
+  const i = files.findIndex((f) => f.path === state.detailFile)
+  const j = i < 0 ? 0 : Math.min(files.length - 1, Math.max(0, i + delta))
+  const f = files[j]
+  if (f.path !== state.detailFile) {
+    state.detailFile = f.path
+    void loadDetailDiff()
+  }
+}
+
+export function moveCommit(delta: number): void {
+  const list = visibleCommits.value
+  if (!list.length) return
+  const i = list.findIndex((c) => c.hash === state.selectedCommit)
+  const j = i < 0 ? 0 : Math.min(list.length - 1, Math.max(0, i + delta))
+  const c = list[j]
+  if (c.hash !== state.selectedCommit) void selectCommit(c.hash)
+  const next = list[j + (delta >= 0 ? 1 : -1)]
+  if (next) prefetchCommit(next.hash)
+}
+
+let statsLoadedKey = ''
+let statsPrefetch: { key: string; data: StatsData } | null = null
+let statsInflight: { key: string; promise: Promise<StatsData> } | null = null
+let statsPrefetchTimer: number | undefined
+let statsSeq = 0
+
+/** 统计结果关联键：仓库路径 + HEAD + 已跟踪文件变动概况（暂存/未暂存条目数变化时需重取文件数） */
+function statsKey(): string {
+  const st = state.status
+  if (!st) return ''
+  return `${st.path}|${st.head}|${st.staged.length}:${st.unstaged.length}`
+}
+
+function resetStatsState(): void {
+  statsSeq++
+  if (statsPrefetchTimer !== undefined) {
+    window.clearTimeout(statsPrefetchTimer)
+    statsPrefetchTimer = undefined
+  }
+  statsPrefetch = null
+  statsInflight = null
+  statsLoadedKey = ''
+  state.stats = null
+  state.statsLoading = false
+  state.statsError = ''
+}
+
+function startStatsRequest(key: string): Promise<StatsData> {
+  if (statsInflight && statsInflight.key === key) return statsInflight.promise
+  const promise = window.api.stats(key)
+  statsInflight = { key, promise }
+  const clear = (): void => {
+    if (statsInflight?.promise === promise) statsInflight = null
+  }
+  promise.then(clear, clear)
+  return promise
+}
+
+/** 空闲时预取统计，进入统计页可直接呈现 */
+export function scheduleStatsPrefetch(delay = 450): void {
+  if (!state.status || !state.status.head || state.status.unborn) return
+  if (statsPrefetchTimer !== undefined) window.clearTimeout(statsPrefetchTimer)
+  statsPrefetchTimer = window.setTimeout(() => {
+    statsPrefetchTimer = undefined
+    void prefetchStats()
+  }, delay)
+}
+
+async function prefetchStats(): Promise<void> {
+  if (!state.status || !state.status.head || state.status.unborn || state.busy) return
+  const key = statsKey()
+  if (!key) return
+  if (state.stats && statsLoadedKey === key) return
+  if (statsPrefetch?.key === key) return
+  if (state.statsOpen) {
+    if (!state.stats || statsLoadedKey !== key) await loadStats()
+    return
+  }
+  try {
+    const data = await startStatsRequest(key)
+    if (statsKey() === key) statsPrefetch = { key, data }
+  } catch {
+    /* 预取失败静默，进入统计页时再展示错误 */
+  }
+}
+
+export async function loadStats(): Promise<void> {
+  if (!state.status) return
+  const key = statsKey()
+  const seq = ++statsSeq
+  if (state.stats && statsLoadedKey === key) {
+    state.statsError = ''
+    state.statsLoading = false
+    return
+  }
+  if (statsPrefetch && statsPrefetch.key === key) {
+    state.stats = statsPrefetch.data
+    statsLoadedKey = key
+    statsPrefetch = null
+    state.statsError = ''
+    state.statsLoading = false
+    return
+  }
+  state.statsLoading = true
+  state.statsError = ''
+  try {
+    const data = await startStatsRequest(key)
+    if (seq !== statsSeq) return
+    if (statsKey() !== key) {
+      state.statsLoading = false
+      void loadStats()
+      return
+    }
+    state.stats = data
+    statsLoadedKey = key
+  } catch (e) {
+    if (seq === statsSeq) {
+      if (state.stats) toast(`统计更新失败：${errText(e)}`, true)
+      else state.statsError = errText(e)
+    }
+  } finally {
+    if (seq === statsSeq) state.statsLoading = false
+  }
+}
+
+export async function loadBranches(): Promise<void> {
+  try {
+    state.branches = await window.api.branches()
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+export async function loadRemoteRefs(): Promise<void> {
+  try {
+    state.remoteBranches = await window.api.remoteBranches()
+  } catch {
+    /* 远程分支加载失败不阻塞分支菜单使用 */
+  }
+}
+
+export async function toggleBranchMenu(): Promise<void> {
+  state.branchMenu = !state.branchMenu
+  state.repoMenu = false
+  state.moreMenu = false
+  state.ctxMenu = null
+  if (state.branchMenu) {
+    state.refsTab = 'local'
+    await Promise.all([loadBranches(), loadRemoteRefs()])
+  }
+}
+
+async function afterHeadChange(): Promise<void> {
+  await refresh()
+  state.commitsLoaded = false
+  if (state.view === 'history') await loadCommits()
+  if (state.statsOpen) await loadStats()
+  else scheduleStatsPrefetch(400)
+}
+
+export async function doSwitchBranch(name: string): Promise<void> {
+  if (state.busy) return
+  state.busy = true
+  try {
+    const res = await window.api.switchBranch(name)
+    if (!res.ok) {
+      const st = state.status
+      const dirty = !!st && !st.pending && st.staged.length + st.unstaged.length > 0
+      if (dirty) {
+        state.busy = false
+        const ans = await askConfirm({
+          title: `切换到 ${name}`,
+          message: '当前有未提交的改动，切换前需要先放弃这些改动。',
+          detail: '放弃后将永久删除所有未提交改动与未跟踪文件，无法恢复。',
+          actions: [
+            { key: 'cancel', text: '取消', style: 'ghost' },
+            { key: 'discard', text: '放弃改动并切换', style: 'danger' }
+          ]
+        })
+        if (ans?.key === 'discard') {
+          state.busy = true
+          const dropped = await window.api.discardAll()
+          if (!dropped.ok) {
+            toast(dropped.error || '丢弃改动失败', true)
+            await refresh()
+            return
+          }
+          const sw = await window.api.switchBranch(name)
+          if (!sw.ok) {
+            toast(`改动已丢弃，但切换失败：${sw.error || ''}`, true)
+            await afterHeadChange()
+            return
+          }
+          state.branchMenu = false
+          await afterHeadChange()
+          toast(`已丢弃改动并切换到 ${name}`)
+          return
+        }
+        return
+      }
+      toast(res.error || '切换分支失败', true)
+      return
+    }
+    state.branchMenu = false
+    await afterHeadChange()
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+export async function doCreateBranch(name: string): Promise<boolean> {
+  const n = name.trim()
+  if (!n) {
+    toast('请输入分支名', true)
+    return false
+  }
+  try {
+    const res = await window.api.createBranch(n)
+    if (!res.ok) {
+      toast(res.error || '创建分支失败', true)
+      return false
+    }
+    state.branchMenu = false
+    await afterHeadChange()
+    return true
+  } catch (e) {
+    toast(errText(e), true)
+    return false
+  }
+}
+
+export async function doMergeBranch(name: string): Promise<void> {
+  if (state.busy) return
+  const st = state.status
+  if (st && (st.pending || st.staged.length + st.unstaged.length > 0)) {
+    toast('请先提交或暂存当前改动，再合并分支', true)
+    return
+  }
+  state.busy = true
+  try {
+    const res = await window.api.mergeBranch(name)
+    state.branchMenu = false
+    if (res.needsResolve) {
+      state.conflictPayload = res.needsResolve
+      return
+    }
+    if (!res.ok) {
+      toast(res.error || '合并失败', true)
+      await refresh()
+      return
+    }
+    await afterHeadChange()
+    toast(`已将 ${name} 合并到当前分支`)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+export async function doDeleteBranch(name: string): Promise<void> {
+  if (state.busy) return
+  const ans = await askConfirm({
+    title: `删除本地分支 ${name}`,
+    message: '确定删除这个本地分支吗？',
+    detail: '只会删除本地分支引用，不会影响远程分支；未合并到当前分支时 Git 会拒绝删除。',
+    actions: [
+      { key: 'cancel', text: '取消', style: 'ghost' },
+      { key: 'delete', text: '删除分支', style: 'danger' }
+    ]
+  })
+  if (!ans || ans.key !== 'delete' || state.busy) return
+  state.busy = true
+  try {
+    const res = await window.api.deleteBranch(name)
+    if (!res.ok) {
+      toast(res.error || '删除分支失败', true)
+      return
+    }
+    state.branchMenu = false
+    await Promise.all([loadBranches(), afterHeadChange()])
+    toast(`已删除本地分支 ${name}`)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+export async function doCheckoutRemote(fullName: string): Promise<void> {
+  if (state.busy) return
+  state.busy = true
+  try {
+    const res = await window.api.checkoutRemote(fullName)
+    if (!res.ok) {
+      toast(res.error || '检出远程分支失败', true)
+      return
+    }
+    state.branchMenu = false
+    await afterHeadChange()
+    const short = fullName.slice(fullName.indexOf('/') + 1)
+    toast(`已切换到 ${short}`)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+const DEMO_CONFLICT: ConflictPayload = {
+  phase: 'merge',
+  localLabel: 'master',
+  remoteLabel: 'origin/master',
+  files: [
+    {
+      path: 'src/views/front/archive/info/components/EditForm.vue',
+      kind: 'text',
+      binary: false,
+      blocks: [
+        {
+          local:
+            "const FORM_RULES = {\n  empName: [{ required: true, message: '请填写姓名', trigger: 'blur' }]\n}",
+          remote:
+            "const FORM_RULES = {\n  empName: [{ required: true, message: '请输入教师姓名', trigger: 'blur' }],\n  nativePlace: [{ required: true, message: '请选择籍贯', trigger: 'change' }]\n}",
+          localMissing: false,
+          remoteMissing: false
+        },
+        {
+          local: "if (!base.value?.id) return\nawait saveBasicInfo(base.value.id, form)",
+          remote:
+            "if (!base.value?.id) {\n  message.warning('请先填写档案基础信息')\n  return\n}\nawait saveBasicInfo(base.value.id, form)",
+          localMissing: false,
+          remoteMissing: false
+        }
+      ]
+    },
+    {
+      path: 'src/api/archive.ts',
+      kind: 'whole',
+      binary: false,
+      blocks: [
+        {
+          local: 'export const fetchArchive = (id: string) =>\n  request.get(`/api/archive/${id}`)',
+          remote:
+            "export const fetchArchive = (id: string) =>\n  request.get('/api/archive/detail', { params: { id } })",
+          localMissing: false,
+          remoteMissing: false
+        }
+      ]
+    }
+  ]
+}
+
+export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
+  if (state.busy || !state.status) return
+  if (kind === 'pull') return doPull()
+  if (kind === 'push') {
+    if (state.status.behind > 0) {
+      toast('远端有新提交，请先拉取再推送', true)
+      return
+    }
+    if (state.status.pending) {
+      toast('请先处理当前合并或冲突，再推送', true)
+      return
+    }
+  }
+  const publishing = kind === 'push' && !state.status.upstream && !state.status.unborn
+  state.busy = true
+  try {
+    const res = kind === 'fetch' ? await window.api.fetch() : await window.api.push()
+    if (!res.ok) {
+      toast(res.error || '操作失败', true)
+      return
+    }
+    toast(kind === 'fetch' ? '已抓取' : publishing ? '分支已发布' : '已推送')
+    state.commitsLoaded = false
+    await refresh()
+    if (state.view === 'history') await loadCommits()
+    if (state.statsOpen) await loadStats()
+    else scheduleStatsPrefetch(400)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+async function afterPullDone(msg: string, warning?: string): Promise<void> {
+  state.commitsLoaded = false
+  await refresh()
+  if (state.view === 'history') await loadCommits()
+  if (state.statsOpen) await loadStats()
+  else scheduleStatsPrefetch(400)
+  if (warning) toast(warning, true)
+  else toast(msg)
+}
+
+async function doPull(): Promise<void> {
+  if (state.busy || !state.status) return
+  state.busy = true
+  try {
+    const res = await window.api.pull()
+    if (res.needsResolve) {
+      state.conflictPayload = res.needsResolve
+      return
+    }
+    if (!res.ok) {
+      toast(res.error || '拉取失败', true)
+      return
+    }
+    await afterPullDone(res.stashed ? '已拉取并恢复本地改动' : '已拉取', res.warning)
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.busy = false
+  }
+}
+
+export async function resolveConflicts(resolutions: FileResolution[]): Promise<void> {
+  if (!state.conflictPayload || state.conflictBusy) return
+  state.conflictBusy = true
+  try {
+    const res = await window.api.resolvePull(resolutions)
+    if (res.needsResolve) {
+      state.conflictPayload = res.needsResolve
+      return
+    }
+    if (!res.ok) {
+      toast(res.error || '合并失败', true)
+      return
+    }
+    const p = state.conflictPayload
+    const resume = state.precommitResumePaths
+    state.conflictPayload = null
+    const msg =
+      p.phase === 'merge'
+        ? p.op === 'revert'
+          ? '冲突已解决，撤销已提交'
+          : p.op === 'cherry'
+            ? '冲突已解决，拣选已提交'
+            : '冲突已解决，合并已提交'
+        : p.op === 'stashpop'
+          ? '已应用并解决 Stash 冲突'
+          : '本地改动已合并'
+    await afterPullDone(msg, res.warning)
+    if (resume.length) await restorePrecommitStaged(resume, '拉取冲突已解决')
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    state.conflictBusy = false
+  }
+}
+
+export async function cancelConflicts(): Promise<void> {
+  if (!state.conflictPayload || state.conflictBusy) return
+  const p = state.conflictPayload
+  const resume = state.precommitResumePaths
+  state.conflictBusy = true
+  try {
+    const res = await window.api.abortPull()
+    state.conflictPayload = null
+    const msg =
+      p.phase === 'stash' && p.op === 'stashpop'
+        ? '已取消，Stash 保持不变'
+        : p.op === 'merge'
+          ? '已取消，合并已回滚'
+          : p.op === 'revert'
+            ? '已取消，撤销已还原'
+            : p.op === 'cherry'
+              ? '已取消，拣选已还原'
+              : '已取消，恢复到拉取前'
+    await afterPullDone(msg)
+    if (resume.length) await restorePrecommitStaged(resume, '已取消拉取')
+    if (!res.ok) toast(res.error || '还原失败', true)
+  } catch (e) {
+    state.conflictPayload = null
+    toast(errText(e), true)
+  } finally {
+    state.conflictBusy = false
+  }
+}
+
+export function openFolderPicker(target: 'open' | 'clone'): void {
+  state.repoMenu = false
+  state.branchMenu = false
+  state.moreMenu = false
+  state.ctxMenu = null
+  state.pickerStart = ''
+  if (target === 'open') state.cloneModal = false
+  state.folderPickerTarget = target
+}
+
+export async function confirmFolderPicker(path: string): Promise<void> {
+  const target = state.folderPickerTarget
+  state.folderPickerTarget = null
+  if (target === 'clone') {
+    state.cloneDir = path
+    return
+  }
+  if (target === 'open') await openPath(path)
+}
+
+export async function openRepoDialog(): Promise<void> {
+  openFolderPicker('open')
+}
+
+export async function openPath(path: string): Promise<void> {
+  try {
+    const res = await window.api.openRepo(path)
+    if (!res.ok || !res.status) {
+      toast(res.error || '打开仓库失败', true)
+      return
+    }
+    state.recent = res.recent || state.recent
+    await applyOpen(res.status)
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+export async function closeRepo(): Promise<void> {
+  try {
+    await window.api.closeRepo()
+    state.status = null
+    state.selectedKeys = []
+    state.activeKey = null
+    state.anchorKey = null
+    state.diffSeq++
+    state.diffText = ''
+    state.diffBinary = false
+    state.diffNote = ''
+    state.diffLoading = false
+    state.detail = null
+    state.detailSeq++
+    state.detailFile = null
+    state.detailFilter = ''
+    state.detailDiffSeq++
+    state.detailDiffText = ''
+    state.detailDiffBinary = false
+    state.detailDiffNote = ''
+    state.detailDiffLoading = false
+    state.conflictPayload = null
+    state.conflictBusy = false
+    state.confirmReq = null
+    if (confirmResolve) {
+      const r = confirmResolve
+      confirmResolve = null
+      r(null)
+    }
+    state.commitTitle = ''
+    state.commitScope = ''
+    state.commitDesc = ''
+    state.commitType = 'feat'
+    state.commitTypeMenu = false
+    state.commitPhase = ''
+    state.precommitSteps = []
+    state.precommitExpanded = false
+    state.precommitNotice = ''
+    state.precommitResumePaths = []
+    state.historyPath = null
+    state.explorerPath = null
+    state.refsTab = 'local'
+    state.remoteBranches = []
+    state.statsOpen = false
+    state.hunkBusy = false
+    clearWorkDiff()
+    detailCache.clear()
+    detailDiffCache.clear()
+    state.commits = []
+    state.commitsLoaded = false
+    state.commitFilter = ''
+    state.branches = []
+    resetStatsState()
+    state.view = 'changes'
+    state.recent = await window.api.recentRepos()
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+export async function removeRecent(path: string): Promise<void> {
+  try {
+    state.recent = await window.api.removeRecent(path)
+  } catch (e) {
+    toast(errText(e), true)
+  }
+}
+
+function sameFileEntries(a: FileEntry[], b: FileEntry[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (
+      x.path !== y.path ||
+      x.status !== y.status ||
+      x.additions !== y.additions ||
+      x.deletions !== y.deletions ||
+      x.oldPath !== y.oldPath
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function statusEqual(a: RepoStatus, b: RepoStatus): boolean {
+  return (
+    a.path === b.path &&
+    a.name === b.name &&
+    a.head === b.head &&
+    a.branch === b.branch &&
+    a.detached === b.detached &&
+    a.unborn === b.unborn &&
+    a.upstream === b.upstream &&
+    a.ahead === b.ahead &&
+    a.behind === b.behind &&
+    a.pending === b.pending &&
+    sameFileEntries(a.staged, b.staged) &&
+    sameFileEntries(a.unstaged, b.unstaged)
+  )
+}
+
+export function openCtxMenu(e: MouseEvent, key: string): void {
+  if (!state.selectedKeys.includes(key)) {
+    state.selectedKeys = [key]
+    state.activeKey = key
+    state.anchorKey = key
+    void loadDiff()
+  }
+  const x = Math.min(e.clientX, window.innerWidth - 210)
+  const y = Math.min(e.clientY, window.innerHeight - 300)
+  state.ctxMenu = { x, y, keys: [...state.selectedKeys] }
+  state.branchMenu = false
+  state.repoMenu = false
+  state.moreMenu = false
+  state.commitTypeMenu = false
+}
+
+/** 窗口重新获得焦点时自动刷新状态（不打断任何进行中的弹窗 / 菜单） */
+let autoRefreshTimer: number | undefined
+
+export function scheduleAutoRefresh(): void {
+  if (!state.status || state.busy || state.conflictPayload || state.confirmReq || state.folderPickerTarget || state.cloneModal || state.statsOpen) return
+  if (state.commitTypeMenu || state.branchMenu || state.repoMenu || state.moreMenu || state.ctxMenu) return
+  if (document.hidden) return
+  if (autoRefreshTimer) window.clearTimeout(autoRefreshTimer)
+  autoRefreshTimer = window.setTimeout(() => {
+    autoRefreshTimer = undefined
+    void runAutoRefresh()
+  }, 180)
+}
+
+async function runAutoRefresh(): Promise<void> {
+  if (!state.status || state.busy || state.conflictPayload || state.confirmReq || state.statsOpen) return
+  if (pendingOps > 0 || document.hidden) return
+  try {
+    const gen = ++statusGen
+    const prev = state.status
+    const st = await window.api.status()
+    if (gen !== statusGen || state.busy || state.conflictPayload || !state.status || pendingOps > 0) return
+    if (statusEqual(prev, st)) return
+    const headChanged =
+      prev.path !== st.path ||
+      prev.head !== st.head ||
+      prev.branch !== st.branch ||
+      prev.unborn !== st.unborn
+    state.status = st
+    clearWorkDiff()
+    normalizeChangesSelection()
+    await loadDiff()
+    if (headChanged) {
+      state.commitsLoaded = false
+      scheduleStatsPrefetch(400)
+    }
+    if (state.view === 'history' && !state.commitsLoaded) await loadCommits()
+  } catch {
+    /* 切换仓库等瞬时状态失败时静默，不打断用户 */
+  }
+}
+
+/** 每 3 分钟静默抓取一次远端跟踪分支；失败不打扰，不触碰工作区 */
+const AUTO_FETCH_MS = 3 * 60 * 1000
+let autoFetchTimer: number | undefined
+let autoFetching = false
+
+export function startAutoFetch(): void {
+  if (autoFetchTimer !== undefined) return
+  autoFetchTimer = window.setInterval(() => void runAutoFetch(), AUTO_FETCH_MS)
+}
+
+export function stopAutoFetch(): void {
+  if (autoFetchTimer !== undefined) {
+    window.clearInterval(autoFetchTimer)
+    autoFetchTimer = undefined
+  }
+}
+
+async function runAutoFetch(): Promise<void> {
+  if (autoFetching) return
+  const cur = state.status
+  if (!cur || cur.unborn || !cur.upstream || cur.pending) return
+  if (state.busy || pendingOps > 0 || document.hidden) return
+  if (state.conflictPayload || state.confirmReq || state.folderPickerTarget || state.cloneModal || state.statsOpen) return
+  if (state.commitTypeMenu || state.branchMenu || state.repoMenu || state.moreMenu || state.ctxMenu) return
+  autoFetching = true
+  try {
+    const res = await window.api.fetch()
+    if (!res.ok || !state.status) return
+    const gen = ++statusGen
+    const prev = state.status
+    const st = await window.api.status()
+    if (gen !== statusGen || state.busy || !state.status || pendingOps > 0) return
+    if (statusEqual(prev, st)) return
+    const refsChanged =
+      prev.path !== st.path ||
+      prev.head !== st.head ||
+      prev.branch !== st.branch ||
+      prev.unborn !== st.unborn ||
+      prev.upstream !== st.upstream ||
+      prev.ahead !== st.ahead ||
+      prev.behind !== st.behind
+    state.status = st
+    if (refsChanged) {
+      state.commitsLoaded = false
+      if (state.view === 'history') await loadCommits()
+    }
+  } catch {
+    /* 后台抓取失败（离线 / 无权限）静默忽略 */
+  } finally {
+    autoFetching = false
+  }
+}

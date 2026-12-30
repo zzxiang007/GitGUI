@@ -1,0 +1,614 @@
+; gitGUI 自定义 NSIS 安装程序：极简白底桌面风格，随包 HarmonyOS Sans SC 字体
+Unicode true
+ManifestDPIAware true
+Caption "gitGUI 安装"
+UninstallCaption "卸载 gitGUI"
+Icon "${MUI_ICON}"
+UninstallIcon "${MUI_UNICON}"
+
+Var newStartMenuLink
+Var oldStartMenuLink
+Var newDesktopLink
+Var oldDesktopLink
+Var oldShortcutName
+Var oldMenuDirectory
+Var appExe
+Var launchLink
+Var keepShortcuts
+
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "WinMessages.nsh"
+!include "nsDialogs.nsh"
+!include "common.nsh"
+!include "multiUser.nsh"
+!include "allowOnlyOneInstallerInstance.nsh"
+
+RequestExecutionLevel user
+AutoCloseWindow false
+
+!include "installUtil.nsh"
+!include "installer.nsh"
+
+; ---------- 页面与窗口状态 ----------
+Var dlgPage
+Var dpi
+Var cw
+Var ch
+Var frameW
+Var frameH
+Var tmp
+Var hBg
+Var hPath
+Var hBtnChange
+Var hBtnInstall
+Var hBtnCancel
+Var hBtnCheck
+Var hBtnDone
+Var hImgTmp
+Var chosenDir
+Var launchChecked
+Var autoInstall
+
+!macro SCALE OUT VAL
+  IntOp $tmp ${VAL} * $dpi
+  IntOp ${OUT} $tmp / 96
+!macroend
+
+!macro SET_POS HWND X Y W H
+  !insertmacro SCALE $R6 ${X}
+  !insertmacro SCALE $R7 ${Y}
+  !insertmacro SCALE $R8 ${W}
+  !insertmacro SCALE $R9 ${H}
+  System::Call 'user32::SetWindowPos(p ${HWND}, p 0, i $R6, i $R7, i $R8, i $R9, i 0x14)i'
+!macroend
+
+; 通过 nsDialogs 创建位图控件（带点击回调能力），并按 DPI 缩放加载
+!macro ADD_BMP OUT FILE X Y W H
+  ${NSD_CreateBitmap} 0 0 100% 100% ""
+  Pop ${OUT}
+  !insertmacro SET_POS ${OUT} ${X} ${Y} ${W} ${H}
+  ${NSD_SetStretchedImage} ${OUT} "$PLUGINSDIR\${FILE}" $hImgTmp
+!macroend
+
+; instfiles 原生页没有 nsDialogs 上下文，使用原生静态控件绘制背景
+!macro ADD_BMP_RAW OUT FILE X Y W H
+  !insertmacro SCALE $R6 ${X}
+  !insertmacro SCALE $R7 ${Y}
+  !insertmacro SCALE $R8 ${W}
+  !insertmacro SCALE $R9 ${H}
+  System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\${FILE}", i 0, i $R8, i $R9, i 0x10)p.r1'
+  System::Call 'user32::CreateWindowExW(i 0, w "Static", w "", i 0x5400000E, i $R6, i $R7, i $R8, i $R9, p $dlgPage, p 0, p 0, p 0)p.r2'
+  StrCpy ${OUT} $2
+  System::Call 'user32::SendMessageW(p $2, i 0x172, i 0, p r1)i'
+!macroend
+
+!macro LOAD_FONT_BODY
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\HarmonyOS-Sans-SC-Regular.ttf "${BUILD_RESOURCES_DIR}\fonts\HarmonyOS-Sans-SC-Regular.ttf"
+  File /oname=$PLUGINSDIR\HarmonyOS-Sans-SC-Medium.ttf "${BUILD_RESOURCES_DIR}\fonts\HarmonyOS-Sans-SC-Medium.ttf"
+  System::Call 'gdi32::AddFontResourceExW(w "$PLUGINSDIR\HarmonyOS-Sans-SC-Regular.ttf", i 0x10, p 0)i'
+  System::Call 'gdi32::AddFontResourceExW(w "$PLUGINSDIR\HarmonyOS-Sans-SC-Medium.ttf", i 0x10, p 0)i'
+!macroend
+
+; 仅在展示安装页的实例里加载字体；Bold 推迟到点击“更改位置”时（picker 自己读取字体文件）
+Function LoadFonts
+  !insertmacro LOAD_FONT_BODY
+FunctionEnd
+
+!macro initMultiUserCustom
+  StrCpy $installMode all
+  SetShellVarContext all
+  ReadRegStr $perMachineInstallationFolder HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} $perMachineInstallationFolder != ""
+  ${AndIf} ${FileExists} "$perMachineInstallationFolder\${APP_EXECUTABLE_FILENAME}"
+    StrCpy $INSTDIR $perMachineInstallationFolder
+  ${Else}
+    StrCpy $INSTDIR "$PROGRAMFILES64\${APP_FILENAME}"
+  ${EndIf}
+  !insertmacro GetDParameter $R0
+  ${If} $R0 != ""
+    StrCpy $INSTDIR $R0
+  ${EndIf}
+!macroend
+
+Function .onInit
+  SetOutPath $INSTDIR
+  ${LogSet} on
+  Call InitVisualStyle
+
+  ${IfNot} ${UAC_IsInnerInstance}
+    Delete "$TEMP\gitgui-setup-state.ini"
+    !insertmacro check64BitAndSetRegView
+    !insertmacro ALLOW_ONLY_ONE_INSTALLER_INSTANCE
+  ${EndIf}
+
+  !insertmacro initMultiUserCustom
+
+  StrCpy $autoInstall "0"
+  ${If} ${UAC_IsInnerInstance}
+  ${AndIf} ${UAC_IsAdmin}
+    ReadINIStr $0 "$TEMP\gitgui-setup-state.ini" state mode
+    ReadINIStr $1 "$TEMP\gitgui-setup-state.ini" state dir
+    ${If} $0 == "all"
+      StrCpy $installMode all
+      SetShellVarContext all
+      StrCpy $INSTDIR $1
+      StrCpy $autoInstall "1"
+      Delete "$TEMP\gitgui-setup-state.ini"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function InitVisualStyle
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\gitgui.manifest "${BUILD_RESOURCES_DIR}\installer.manifest"
+  System::Alloc 32
+  Pop $0
+  System::Call '*$0(i 32, i 0, w "$PLUGINSDIR\gitgui.manifest", i 0, i 0, i 0, i 0, i 0, i 0)'
+  System::Call 'kernel32::CreateActCtxW(p $0)p.r1'
+  System::Call 'kernel32::ActivateActCtx(p r1, *p .r2)i'
+FunctionEnd
+
+!macro LAYOUT_WINDOW_BODY
+  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 9)i'
+  System::Call 'user32::GetDC(p 0)p.r0'
+  System::Call 'gdi32::GetDeviceCaps(p r0, i 88)i.r1'
+  System::Call 'user32::ReleaseDC(p 0, p r0)'
+  StrCpy $dpi $1
+
+  System::Call 'user32::GetWindowRect(p $HWNDPARENT, @r0)i'
+  System::Call '*$0(i .r1, i .r2, i .r3, i .r4)'
+  IntOp $R1 $3 - $1
+  IntOp $R2 $4 - $2
+  System::Call 'user32::GetClientRect(p $HWNDPARENT, @r0)i'
+  System::Call '*$0(i .r1, i .r2, i .r3, i .r4)'
+  IntOp $R3 $3 - $1
+  IntOp $R4 $4 - $2
+  IntOp $frameW $R1 - $R3
+  IntOp $frameH $R2 - $R4
+
+  !insertmacro SCALE $cw 640
+  !insertmacro SCALE $ch 440
+  IntOp $R5 $cw + $frameW
+  IntOp $R6 $ch + $frameH
+  System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i 0, i 0, i $R5, i $R6, i 0x16)i'
+
+  GetDlgItem $1 $HWNDPARENT 1
+  System::Call 'user32::ShowWindow(p $1, i 0)i'
+  GetDlgItem $2 $HWNDPARENT 2
+  System::Call 'user32::ShowWindow(p $2, i 0)i'
+  GetDlgItem $0 $HWNDPARENT 1028
+  System::Call 'user32::ShowWindow(p $0, i 0)i'
+  GetDlgItem $0 $HWNDPARENT 3
+  System::Call 'user32::ShowWindow(p $0, i 0)i'
+!macroend
+
+Function LayoutWindow
+  !insertmacro LAYOUT_WINDOW_BODY
+FunctionEnd
+
+Function PositionPageFull
+  System::Call 'user32::SetWindowPos(p $dlgPage, p 0, i 0, i 0, i $cw, i $ch, i 0x14)i'
+FunctionEnd
+
+; ---------- 安装页 ----------
+Function nsInstallPagePre
+  ${If} $autoInstall == "1"
+    ; 提权后的内层实例：窗口保持隐藏，跳过安装页进入执行页
+    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
+    Abort
+  ${EndIf}
+  InitPluginsDir
+  Call LoadFonts
+  File /oname=$PLUGINSDIR\installer-install.bmp "${BUILD_RESOURCES_DIR}\installer-install.bmp"
+  File /oname=$PLUGINSDIR\btn-change.bmp "${BUILD_RESOURCES_DIR}\btn-change.bmp"
+  File /oname=$PLUGINSDIR\btn-primary-install.bmp "${BUILD_RESOURCES_DIR}\btn-primary-install.bmp"
+  File /oname=$PLUGINSDIR\btn-secondary-cancel.bmp "${BUILD_RESOURCES_DIR}\btn-secondary-cancel.bmp"
+  File /oname=$PLUGINSDIR\gitgui-picker.exe "${BUILD_RESOURCES_DIR}\picker\GitGuiPicker.exe"
+
+  nsDialogs::Create 1018
+  Pop $dlgPage
+  Call LayoutWindow
+  Call PositionPageFull
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "gitGUI 安装")i'
+
+  !insertmacro ADD_BMP_RAW $hBg installer-install.bmp 0 0 640 440
+
+  ; 路径文字（Apple 安装器式居中一行，完整显示最终安装目录）
+  !insertmacro SCALE $R6 60
+  !insertmacro SCALE $R7 244
+  !insertmacro SCALE $R8 520
+  !insertmacro SCALE $R9 26
+  System::Call 'user32::CreateWindowExW(i 0, w "Static", w "", i 0x50008281, i $R6, i $R7, i $R8, i $R9, p $dlgPage, p 0, p 0, p 0)p.r1'
+  StrCpy $hPath $1
+  CreateFont $R0 "HarmonyOS Sans SC" "10" "500"
+  SendMessage $hPath ${WM_SETFONT} $R0 1
+  SetCtlColors $hPath "1D1D1F" "FFFFFF"
+
+  !insertmacro ADD_BMP $hBtnChange btn-change.bmp 268 274 104 24
+  ${NSD_OnClick} $hBtnChange OnBrowseClick
+  !insertmacro ADD_BMP $hBtnCancel btn-secondary-cancel.bmp 226 384 88 32
+  ${NSD_OnClick} $hBtnCancel OnCancelClick
+  !insertmacro ADD_BMP $hBtnInstall btn-primary-install.bmp 326 384 88 32
+  ${NSD_OnClick} $hBtnInstall OnInstallClick
+
+  System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+
+  StrCpy $chosenDir "$INSTDIR"
+  Call UpdateInstallPathText
+  nsDialogs::Show
+FunctionEnd
+
+Function UpdateInstallPathText
+  SendMessage $hPath ${WM_SETTEXT} 0 "STR:安装到  $chosenDir"
+FunctionEnd
+
+Function OnBrowseClick
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\HarmonyOS-Sans-SC-Bold.ttf "${BUILD_RESOURCES_DIR}\fonts\HarmonyOS-Sans-SC-Bold.ttf"
+  Delete "$TEMP\gitgui-picker-result.txt"
+  ExecWait '"$PLUGINSDIR\gitgui-picker.exe" --owner "$HWNDPARENT" --dir "$chosenDir" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Regular.ttf" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Medium.ttf" --font "$PLUGINSDIR\HarmonyOS-Sans-SC-Bold.ttf" --out "$TEMP\gitgui-picker-result.txt"' $0
+  IfFileExists "$TEMP\gitgui-picker-result.txt" pickerResult
+  Goto pickerDone
+pickerResult:
+  ClearErrors
+  FileOpen $1 "$TEMP\gitgui-picker-result.txt" r
+  ${IfNot} ${Errors}
+    FileReadUTF16LE $1 $2
+    FileClose $1
+    ${If} $2 != ""
+      StrCpy $chosenDir "$2"
+      Call UpdateInstallPathText
+    ${EndIf}
+  ${EndIf}
+  Delete "$TEMP\gitgui-picker-result.txt"
+pickerDone:
+FunctionEnd
+
+Function OnCancelClick
+  GetDlgItem $0 $HWNDPARENT 2
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x111, p 2, p $0)i'
+FunctionEnd
+
+Function OnInstallClick
+  GetDlgItem $0 $HWNDPARENT 1
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x111, p 1, p $0)i'
+FunctionEnd
+
+Function nsInstallPageLeave
+  StrCpy $INSTDIR "$chosenDir"
+  ${If} $INSTDIR == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "请选择安装位置。"
+    Abort
+  ${EndIf}
+
+  ${IfNot} ${UAC_IsAdmin}
+    WriteINIStr "$TEMP\gitgui-setup-state.ini" state mode "all"
+    WriteINIStr "$TEMP\gitgui-setup-state.ini" state dir "$INSTDIR"
+    ShowWindow $HWNDPARENT ${SW_HIDE}
+    !insertmacro UAC_RunElevated
+    ${Switch} $0
+      ${Case} 0
+        ${If} $1 = 1
+          Quit
+        ${EndIf}
+        ${If} $1 = 3
+        ${OrIf} $2 = 0x666666
+          MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "需要管理员权限才能安装 gitGUI。"
+        ${EndIf}
+        ${Break}
+      ${Case} 1223
+        ${Break}
+      ${Default}
+        MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "无法获取管理员权限（错误 $0）。"
+        ${Break}
+    ${EndSwitch}
+    ShowWindow $HWNDPARENT ${SW_SHOW}
+    BringToFront
+    Abort
+  ${EndIf}
+  StrCpy $installMode all
+  SetShellVarContext all
+FunctionEnd
+
+; ---------- 安装执行（本地安装很快，不展示一闪而过的进度页，装完直接进完成页） ----------
+Function nsInstFilesPre
+FunctionEnd
+
+Function nsInstFilesShow
+  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "gitGUI 安装")i'
+FunctionEnd
+
+Function nsInstFilesLeave
+FunctionEnd
+
+; 安装体只保留一份；执行页结束后 NSIS 自动进入完成页，无需再起辅助进程模拟点击
+Function DoInstall
+  InitPluginsDir
+  StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  !insertmacro setLinkVars
+  ${ifNot} ${UAC_IsInnerInstance}
+    !insertmacro CHECK_APP_RUNNING
+  ${endif}
+
+  StrCpy $keepShortcuts "false"
+  !insertmacro setIsTryToKeepShortcuts
+  ${if} $isTryToKeepShortcuts == "true"
+    ReadRegStr $R1 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts
+    ${if} $R1 == "true"
+    ${andIf} ${FileExists} "$appExe"
+      StrCpy $keepShortcuts "true"
+    ${endIf}
+  ${endif}
+
+  !insertmacro uninstallOldVersion SHELL_CONTEXT
+  !insertmacro handleUninstallResult SHELL_CONTEXT
+  ${if} $installMode == "all"
+    !insertmacro uninstallOldVersion HKEY_CURRENT_USER
+    !insertmacro handleUninstallResult HKEY_CURRENT_USER
+  ${endIf}
+
+  SetOutPath $INSTDIR
+  !ifdef UNINSTALLER_ICON
+    File /oname=uninstallerIcon.ico "${UNINSTALLER_ICON}"
+  !endif
+
+  ; 应用包直接解压到安装目录：不落中转目录、不二次复制，只写一遍磁盘
+  !ifdef COMPRESS
+    SetCompress off
+  !endif
+  !ifdef APP_64
+    File /oname=$PLUGINSDIR\app-64.${COMPRESSION_METHOD} "${APP_64}"
+  !endif
+  !ifdef COMPRESS
+    SetCompress "${COMPRESS}"
+  !endif
+  !ifdef APP_64
+    Nsis7z::Extract "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
+    Delete "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
+  !endif
+
+  WriteUninstaller "$INSTDIR\${UNINSTALL_FILENAME}"
+
+  !insertmacro registryAddInstallInfo
+  !insertmacro addStartMenuLink $keepShortcuts
+  !insertmacro addDesktopLink $keepShortcuts
+
+  ${if} ${FileExists} "$newStartMenuLink"
+    StrCpy $launchLink "$newStartMenuLink"
+  ${else}
+    StrCpy $launchLink "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${EndIf}
+
+  ${if} ${isForceRun}
+  ${andIf} ${Silent}
+    HideWindow
+    !insertmacro StartApp
+  ${endIf}
+FunctionEnd
+
+; ---------- 完成页 ----------
+Function nsFinishPagePre
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\installer-finish.bmp "${BUILD_RESOURCES_DIR}\installer-finish.bmp"
+  File /oname=$PLUGINSDIR\check-on.bmp "${BUILD_RESOURCES_DIR}\check-on.bmp"
+  File /oname=$PLUGINSDIR\check-off.bmp "${BUILD_RESOURCES_DIR}\check-off.bmp"
+  File /oname=$PLUGINSDIR\btn-primary-done.bmp "${BUILD_RESOURCES_DIR}\btn-primary-done.bmp"
+
+  nsDialogs::Create 1018
+  Pop $dlgPage
+  Call LayoutWindow
+  Call PositionPageFull
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "gitGUI 安装")i'
+
+  !insertmacro ADD_BMP_RAW $hBg installer-finish.bmp 0 0 640 440
+
+  StrCpy $launchChecked "1"
+  !insertmacro ADD_BMP $hBtnCheck check-on.bmp 230 220 180 24
+  ${NSD_OnClick} $hBtnCheck OnToggleLaunch
+  !insertmacro ADD_BMP $hBtnDone btn-primary-done.bmp 276 384 88 32
+  ${NSD_OnClick} $hBtnDone OnFinishClick
+  System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+  nsDialogs::Show
+FunctionEnd
+
+Function OnToggleLaunch
+  ${If} $launchChecked == "1"
+    StrCpy $launchChecked "0"
+    ${NSD_SetStretchedImage} $hBtnCheck "$PLUGINSDIR\check-off.bmp" $hImgTmp
+  ${Else}
+    StrCpy $launchChecked "1"
+    ${NSD_SetStretchedImage} $hBtnCheck "$PLUGINSDIR\check-on.bmp" $hImgTmp
+  ${EndIf}
+FunctionEnd
+
+Function OnFinishClick
+  GetDlgItem $0 $HWNDPARENT 1
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x111, p 1, p $0)i'
+FunctionEnd
+
+Function nsFinishPageLeave
+  ${If} $launchChecked == "1"
+    ${StdUtils.ExecShellAsUser} $1 "$launchLink" "open" ""
+  ${EndIf}
+FunctionEnd
+
+Page custom nsInstallPagePre nsInstallPageLeave
+PageEx instfiles
+  PageCallbacks nsInstFilesPre nsInstFilesShow nsInstFilesLeave
+PageExEnd
+Page custom nsFinishPagePre nsFinishPageLeave
+
+; ---------- 安装 ----------
+Section "install" INSTALL_SECTION_ID
+  ${IfNot} ${Silent}
+    SetDetailsPrint none
+    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
+  ${EndIf}
+  Call DoInstall
+SectionEnd
+
+; ---------- 卸载 ----------
+Function un.checkAppRunning
+  nsExec::Exec `"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${APP_EXECUTABLE_FILENAME}\""`
+  Pop $0
+  ${If} $0 == 0
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "gitGUI 正在运行，是否关闭后继续？" /SD IDOK IDOK unKillApp
+    Quit
+    unKillApp:
+    nsExec::Exec `taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" /FI "PID ne $pid"`
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  SetOutPath $INSTDIR
+  ${LogSet} on
+  !insertmacro check64BitAndSetRegView
+
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/S" $R1
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+
+  !insertmacro initMultiUserCustom
+
+  ${If} ${Silent}
+    ${If} $installMode == "all"
+    ${AndIfNot} ${UAC_IsAdmin}
+      !insertmacro UAC_RunElevated
+      ${Switch} $0
+        ${Case} 0
+          ${If} $1 = 1
+            Quit
+          ${EndIf}
+          ${Break}
+        ${Default}
+          Quit
+          ${Break}
+      ${EndSwitch}
+    ${EndIf}
+    Call un.checkAppRunning
+  ${EndIf}
+FunctionEnd
+
+!macro UN_CLEANUP_BODY
+  !insertmacro setLinkVars
+  SetOutPath $TEMP
+  RMDir /r $INSTDIR
+  ${ifNot} ${isKeepShortcuts}
+    WinShell::UninstAppUserModelId "${APP_ID}"
+    !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
+      WinShell::UninstShortcut "$oldDesktopLink"
+      Delete "$oldDesktopLink"
+    !endif
+    !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
+      WinShell::UninstShortcut "$oldStartMenuLink"
+      Delete "$oldStartMenuLink"
+    !endif
+  ${endIf}
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+  DeleteRegKey SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}"
+!macroend
+
+Function un.nsUnPagePre
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+  ${If} $installMode == "all"
+  ${AndIfNot} ${UAC_IsAdmin}
+    ShowWindow $HWNDPARENT ${SW_HIDE}
+    !insertmacro UAC_RunElevated
+    ${Switch} $0
+      ${Case} 0
+        ${If} $1 = 1
+          Quit
+        ${EndIf}
+        ${If} $1 = 3
+        ${OrIf} $2 = 0x666666
+          MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "需要管理员权限才能卸载 gitGUI。"
+        ${EndIf}
+        ${Break}
+      ${Case} 1223
+        ${Break}
+      ${Default}
+        MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "无法获取管理员权限（错误 $0）。"
+        ${Break}
+    ${EndSwitch}
+    ShowWindow $HWNDPARENT ${SW_SHOW}
+    BringToFront
+    Abort
+  ${EndIf}
+
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\installer-uninstall.bmp "${BUILD_RESOURCES_DIR}\installer-uninstall.bmp"
+  File /oname=$PLUGINSDIR\btn-secondary-cancel.bmp "${BUILD_RESOURCES_DIR}\btn-secondary-cancel.bmp"
+  File /oname=$PLUGINSDIR\btn-danger-uninstall.bmp "${BUILD_RESOURCES_DIR}\btn-danger-uninstall.bmp"
+  nsDialogs::Create 1018
+  Pop $dlgPage
+  Call un.LayoutWindow
+  System::Call 'user32::SetWindowPos(p $dlgPage, p 0, i 0, i 0, i $cw, i $ch, i 0x14)i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "卸载 gitGUI")i'
+
+  !insertmacro ADD_BMP_RAW $hBg installer-uninstall.bmp 0 0 640 440
+  !insertmacro ADD_BMP $hBtnCancel btn-secondary-cancel.bmp 226 384 88 32
+  ${NSD_OnClick} $hBtnCancel un.OnUnCancelClick
+  !insertmacro ADD_BMP $hBtnInstall btn-danger-uninstall.bmp 326 384 88 32
+  ${NSD_OnClick} $hBtnInstall un.OnUnInstallClick
+  System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+  nsDialogs::Show
+FunctionEnd
+
+Function un.OnUnCancelClick
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x10, p 0, p 0)i'
+FunctionEnd
+
+Function un.OnUnInstallClick
+  GetDlgItem $0 $HWNDPARENT 1
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x111, p 1, p $0)i'
+FunctionEnd
+
+Function un.nsUnPageLeave
+  Call un.checkAppRunning
+  !insertmacro UN_CLEANUP_BODY
+FunctionEnd
+
+; 静默卸载走 Section；交互卸载在 nsUnPageLeave 里执行，避免重复清理
+Section "un.Uninstall"
+  SectionIn RO
+  ${If} ${Silent}
+    !insertmacro UN_CLEANUP_BODY
+  ${EndIf}
+SectionEnd
+
+Function un.nsUnDonePre
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\installer-uninstalled.bmp "${BUILD_RESOURCES_DIR}\installer-uninstalled.bmp"
+  File /oname=$PLUGINSDIR\btn-primary-done.bmp "${BUILD_RESOURCES_DIR}\btn-primary-done.bmp"
+  nsDialogs::Create 1018
+  Pop $dlgPage
+  Call un.LayoutWindow
+  System::Call 'user32::SetWindowPos(p $dlgPage, p 0, i 0, i 0, i $cw, i $ch, i 0x14)i'
+  System::Call 'user32::SetWindowTextW(p $HWNDPARENT, w "卸载 gitGUI")i'
+
+  !insertmacro ADD_BMP_RAW $hBg installer-uninstalled.bmp 0 0 640 440
+  !insertmacro ADD_BMP $hBtnDone btn-primary-done.bmp 276 384 88 32
+  ${NSD_OnClick} $hBtnDone un.OnUnDoneClick
+  System::Call 'user32::SetWindowPos(p $hBg, p 1, i 0, i 0, i 0, i 0, i 0x13)i'
+  nsDialogs::Show
+FunctionEnd
+
+Function un.OnUnDoneClick
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x10, p 0, p 0)i'
+FunctionEnd
+
+Function un.LayoutWindow
+  !insertmacro LAYOUT_WINDOW_BODY
+FunctionEnd
+
+UninstPage custom un.nsUnPagePre un.nsUnPageLeave
+UninstPage custom un.nsUnDonePre
+UninstPage instfiles
