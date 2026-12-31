@@ -489,6 +489,11 @@ fn updater_install(app: AppHandle) {
     updater::install(&app);
 }
 
+#[tauri::command]
+fn updater_download(app: AppHandle) {
+    updater::download(&app);
+}
+
 fn main() {
     let cli = state::parse_args();
     if let Some(dir) = &cli.user_data_dir {
@@ -496,6 +501,18 @@ fn main() {
     }
     state::init_cli(cli);
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if let Some(repo) = args.iter().find_map(|a| a.strip_prefix("--repo=")) {
+                if !repo.is_empty() {
+                    let _ = app.emit("app:secondInstance", repo.to_string());
+                }
+            }
+        }))
         .register_uri_scheme_protocol("gitgui", |_ctx, request| media::handle(&request))
         .invoke_handler(tauri::generate_handler![
             app_startup,
@@ -559,7 +576,8 @@ fn main() {
             win_start_drag,
             updater_state,
             updater_check,
-            updater_install
+            updater_install,
+            updater_download
         ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {

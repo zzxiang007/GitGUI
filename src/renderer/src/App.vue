@@ -70,6 +70,7 @@ watch(
 const pulling = computed(() => state.syncAction === 'pull')
 const pushing = computed(() => state.syncAction === 'push')
 const fetching = computed(() => state.syncAction === 'fetch')
+const updatePromptVisible = computed(() => s.shouldShowUpdatePrompt())
 
 function onWinBlur(): void {
   windowFocused.value = false
@@ -306,6 +307,9 @@ onMounted(async () => {
   window.api.onUpdateState((u) => {
     state.update = u
   })
+  window.api.onSecondInstance((path) => {
+    if (path) void s.openPath(path)
+  })
   state.maximized = await window.api.isMaximized()
   state.update = await window.api.updateState()
 })
@@ -344,6 +348,14 @@ onBeforeUnmount(() => {
           <span v-else-if="state.update.status === 'downloading'" class="update-pill is-downloading" :title="`正在下载 v${state.update.version}（${state.update.percent}%）`">
             <Icon name="update" :size="12" :stroke="1.9" class="upd-spin" />正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
           </span>
+          <button
+            v-else-if="updatePromptVisible"
+            class="update-pill"
+            :title="`发现新版本 v${state.update.version}`"
+            @click="s.promptUpdate()"
+          >
+            <Icon name="update" :size="12" :stroke="1.9" />发现新版本 v{{ state.update.version }}
+          </button>
           <div class="caps">
             <button class="cap min" title="最小化" aria-label="最小化" @click="winMin"><Icon name="win-min" :size="12" :stroke="1.9" /></button>
             <button class="cap max" :title="state.maximized ? '还原' : '最大化'" :aria-label="state.maximized ? '还原' : '最大化'" @click="winMax"><Icon :name="state.maximized ? 'win-restore' : 'win-max'" :size="12" :stroke="1.9" /></button>
@@ -473,6 +485,14 @@ onBeforeUnmount(() => {
           <span v-else-if="state.update.status === 'downloading'" class="update-pill is-downloading" :title="`正在下载 v${state.update.version}（${state.update.percent}%）`">
             <Icon name="update" :size="12" :stroke="1.9" class="upd-spin" />正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
           </span>
+          <button
+            v-else-if="updatePromptVisible"
+            class="update-pill"
+            :title="`发现新版本 v${state.update.version}`"
+            @click="s.promptUpdate()"
+          >
+            <Icon name="update" :size="12" :stroke="1.9" />发现新版本 v{{ state.update.version }}
+          </button>
           <div class="caps">
             <button class="cap min" title="最小化" aria-label="最小化" @click="winMin"><Icon name="win-min" :size="12" :stroke="1.9" /></button>
             <button class="cap max" :title="state.maximized ? '还原' : '最大化'" :aria-label="state.maximized ? '还原' : '最大化'" @click="winMax"><Icon :name="state.maximized ? 'win-restore' : 'win-max'" :size="12" :stroke="1.9" /></button>

@@ -112,8 +112,12 @@ export function createTauriApi(): GitApi {
     appVersion: () => call<string>('app_version'),
     updateState: () => call<UpdateState>('updater_state'),
     onUpdateState: (cb) => subscribe<UpdateState>('updater:state', cb),
+    onSecondInstance: (cb) => subscribe<string>('app:secondInstance', cb),
     installUpdate: () => {
       void call<void>('updater_install')
+    },
+    downloadUpdate: () => {
+      void call<void>('updater_download')
     },
     checkUpdate: () => call<UpdateCheckResult>('updater_check')
   }

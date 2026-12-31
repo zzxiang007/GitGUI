@@ -104,6 +104,7 @@ export const state = reactive({
   fileCompare: null as { path: string } | null,
   maximized: false,
   update: { status: 'idle', version: '', percent: 0 } as UpdateState,
+  skippedUpdateVersion: localStorage.getItem('gitgui.skipUpdateVersion') || '',
   confirmReq: null as ConfirmRequest | null,
   refsTab: 'local' as 'local' | 'remote',
   remoteBranches: [] as RemoteBranchInfo[],
@@ -374,11 +375,40 @@ export function installUpdate(): void {
   window.api.installUpdate()
 }
 
+export function shouldShowUpdatePrompt(): boolean {
+  const u = state.update
+  return u.status === 'available' && !!u.version && state.skippedUpdateVersion !== u.version
+}
+
+/** 点击更新提示后弹出确认框：跳过仅隐藏提示，立即更新才下载安装包 */
+export function promptUpdate(): void {
+  const u = state.update
+  if (u.status !== 'available' || !u.version) return
+  const version = u.version
+  void askConfirm({
+    title: '发现新版本',
+    message: `GitGUI v${version} 已发布，是否立即更新？`,
+    detail: '点击「立即更新」后开始下载安装包；跳过将不再自动提示此版本。',
+    actions: [
+      { key: 'skip', text: '跳过', style: 'ghost' },
+      { key: 'update', text: '立即更新', style: 'primary' }
+    ]
+  }).then((r) => {
+    if (r?.key === 'update') {
+      window.api.downloadUpdate()
+    } else if (r?.key === 'skip') {
+      state.skippedUpdateVersion = version
+      localStorage.setItem('gitgui.skipUpdateVersion', version)
+    }
+  })
+}
+
 export async function checkUpdate(): Promise<void> {
   toast('正在检查更新')
   try {
     const res = await window.api.checkUpdate()
     if (res.status === 'latest') toast('已是最新版本')
+    else if (res.status === 'available') toast(`发现新版本 v${res.version}`)
     else if (res.status === 'downloading') toast(`正在下载 v${res.version}`)
     else if (res.status === 'ready') toast(`v${res.version} 已下载，重启后生效`)
     else toast(`检查更新失败：${res.message || '请检查网络'}`, true)

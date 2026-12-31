@@ -303,13 +303,13 @@ export interface FileBranchDiff extends DiffResult {
 }
 
 export interface UpdateState {
-  status: 'idle' | 'checking' | 'downloading' | 'ready'
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'ready'
   version: string
   percent: number
 }
 
 export interface UpdateCheckResult {
-  status: 'latest' | 'downloading' | 'ready' | 'error'
+  status: 'latest' | 'available' | 'downloading' | 'ready' | 'error'
   version?: string
   message?: string
 }
@@ -377,6 +377,8 @@ export interface GitApi {
   appVersion(): Promise<string>
   updateState(): Promise<UpdateState>
   onUpdateState(cb: (v: UpdateState) => void): void
+  onSecondInstance(cb: (repoPath: string) => void): void
   installUpdate(): void
+  downloadUpdate(): void
   checkUpdate(): Promise<UpdateCheckResult>
 }

@@ -9,15 +9,29 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 const MIRROR_FEED: &str = "https://ghproxy.net/https://github.com/zzxiang007/GitGUI/releases/latest/download";
 const DIRECT_FEED: &str = "https://github.com/zzxiang007/GitGUI/releases/latest/download";
-const FALLBACK_DELAY_MS: u64 = 400;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Clone)]
+struct PendingInfo {
+    feed: String,
+    version: String,
+    path: String,
+    sha512: Option<String>,
+}
 
 struct Inner {
     state: UpdateState,
     feeds: Vec<String>,
     feed_index: usize,
     ready_file: Option<String>,
+    pending: Option<PendingInfo>,
 }
 
 static INNER: LazyLock<Mutex<Inner>> = LazyLock::new(|| {
@@ -26,6 +40,7 @@ static INNER: LazyLock<Mutex<Inner>> = LazyLock::new(|| {
         feeds: Vec::new(),
         feed_index: 0,
         ready_file: None,
+        pending: None,
     })
 });
 
@@ -189,6 +204,9 @@ fn check_now_locked(app: Option<&AppHandle>) -> UpdateCheckResult {
     if status == "downloading" {
         return UpdateCheckResult { status: "downloading".into(), version: Some(version), message: None };
     }
+    if status == "available" {
+        return UpdateCheckResult { status: "available".into(), version: Some(version), message: None };
+    }
     {
         let mut inner = INNER.lock().unwrap();
         if inner.feeds.is_empty() {
@@ -224,24 +242,32 @@ fn check_now_locked(app: Option<&AppHandle>) -> UpdateCheckResult {
             }
             Ok(info) => {
                 if semver_cmp(&info.version, current_version) != std::cmp::Ordering::Greater {
-                    INNER.lock().unwrap().feed_index = 0;
-                    emit_state(app, UpdateState { status: "idle".into(), version: String::new(), percent: 0 });
+                    let mut inner = INNER.lock().unwrap();
+                    inner.feed_index = 0;
+                    inner.pending = None;
+                    let idle = UpdateState { status: "idle".into(), version: String::new(), percent: 0 };
+                    inner.state = idle.clone();
+                    drop(inner);
+                    emit_state(app, idle);
                     return UpdateCheckResult { status: "latest".into(), version: Some(info.version), message: None };
                 }
-                emit_state(
-                    app,
-                    UpdateState { status: "downloading".into(), version: info.version.clone(), percent: 0 },
-                );
-                let app_clone = app.cloned();
-                let feed_owned = feed.clone();
-                let path = info.path.clone();
-                let sha = info.sha512.clone();
-                let version = info.version.clone();
-                thread::spawn(move || {
-                    download_update(app_clone, &feed_owned, &version, &path, sha.as_deref());
-                });
+                {
+                    let mut inner = INNER.lock().unwrap();
+                    inner.feed_index = 0;
+                    inner.ready_file = None;
+                    inner.pending = Some(PendingInfo {
+                        feed: feed.clone(),
+                        version: info.version.clone(),
+                        path: info.path.clone(),
+                        sha512: info.sha512.clone(),
+                    });
+                    let available = UpdateState { status: "available".into(), version: info.version.clone(), percent: 0 };
+                    inner.state = available.clone();
+                    drop(inner);
+                    emit_state(app, available);
+                }
                 return UpdateCheckResult {
-                    status: "downloading".into(),
+                    status: "available".into(),
                     version: Some(info.version),
                     message: None,
                 };
@@ -260,6 +286,25 @@ fn check_now_locked(app: Option<&AppHandle>) -> UpdateCheckResult {
 pub fn check_now(app: &AppHandle) -> UpdateCheckResult {
     let _guard = CHECK_LOCK.lock().unwrap();
     check_now_locked(Some(app))
+}
+
+pub fn download(app: &AppHandle) {
+    let (info, state) = {
+        let mut inner = INNER.lock().unwrap();
+        if inner.state.status == "downloading" || inner.state.status == "ready" {
+            return;
+        }
+        let Some(info) = inner.pending.clone() else { return };
+        inner.ready_file = None;
+        let state = UpdateState { status: "downloading".into(), version: info.version.clone(), percent: 0 };
+        inner.state = state.clone();
+        (info, state)
+    };
+    emit_state(Some(app), state);
+    let app_clone = app.clone();
+    thread::spawn(move || {
+        download_update(Some(app_clone), &info.feed, &info.version, &info.path, info.sha512.as_deref());
+    });
 }
 
 fn base64_decode(s: &str) -> Option<Vec<u8>> {
@@ -334,24 +379,27 @@ fn download_update(app: Option<AppHandle>, feed: &str, version: &str, filename: 
     let target_s = target.to_string_lossy().to_string();
     let _ = fs::remove_file(&target);
     let total = fetch_content_length(&url).unwrap_or(0);
-    let mut child = match Command::new(curl_exe())
-        .args([
-            "-fsSL",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            "600",
-            "-o",
-            &target_s,
-            &url,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut cmd = Command::new(curl_exe());
+    cmd.args([
+        "-fsSL",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "600",
+        "-o",
+        &target_s,
+        &url,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    #[cfg(windows)]
     {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(_) => {
             download_failed(app, version);
@@ -374,6 +422,7 @@ fn download_update(app: Option<AppHandle>, feed: &str, version: &str, filename: 
                         let mut inner = INNER.lock().unwrap();
                         inner.ready_file = Some(target_s.clone());
                         inner.feed_index = 0;
+                        inner.pending = None;
                     }
                     emit_state(
                         app.as_ref(),
@@ -415,35 +464,32 @@ fn download_update(app: Option<AppHandle>, feed: &str, version: &str, filename: 
 }
 
 fn download_failed(app: Option<AppHandle>, version: &str) {
-    let (should_retry, exhausted) = {
+    let state = {
         let mut inner = INNER.lock().unwrap();
         if inner.state.status != "downloading" {
             return;
         }
-        inner.feed_index += 1;
-        if inner.feed_index >= inner.feeds.len() {
-            inner.feed_index = 0;
-            (false, true)
+        let next_feed = if inner.feeds.len() > 1 {
+            inner.feed_index = (inner.feed_index + 1) % inner.feeds.len();
+            Some(inner.feeds[inner.feed_index].clone())
         } else {
-            (true, false)
+            None
+        };
+        if let Some(p) = inner.pending.as_mut() {
+            if let Some(feed) = next_feed {
+                p.feed = feed;
+            }
         }
+        let available = inner.pending.is_some();
+        let state = UpdateState {
+            status: if available { "available".into() } else { "idle".into() },
+            version: if available { version.to_string() } else { String::new() },
+            percent: 0,
+        };
+        inner.state = state.clone();
+        state
     };
-    emit_state(app.as_ref(), UpdateState { status: "idle".into(), version: String::new(), percent: 0 });
-    if exhausted {
-        let _ = version;
-        return;
-    }
-    if should_retry {
-        thread::sleep(Duration::from_millis(FALLBACK_DELAY_MS));
-        if current_state().status == "idle" {
-            let app_clone = app.clone();
-            thread::spawn(move || {
-                if let Some(app) = app_clone {
-                    let _ = check_now(&app);
-                }
-            });
-        }
-    }
+    emit_state(app.as_ref(), state);
 }
 
 pub fn install(app: &AppHandle) {
@@ -458,7 +504,7 @@ pub fn install(app: &AppHandle) {
     let app_clone = app.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(50));
-        let _ = Command::new(&file).args(["/S", "--updated"]).spawn();
+        let _ = Command::new(&file).args(["/S", "--updated", "--force-run"]).spawn();
         let _ = unix_ms();
         app_clone.exit(0);
     });

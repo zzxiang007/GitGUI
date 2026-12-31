@@ -82,6 +82,10 @@ Var oldMenuDirectory
 Var appExe
 Var launchLink
 Var keepShortcuts
+Var installFailed
+Var installError
+Var appCloseRetries
+Var appCloseConfirmed
 
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
@@ -207,7 +211,11 @@ Function .onInit
 
   ${If} ${Silent}
     Call DoInstall
-    SetErrorLevel 0
+    ${If} $installFailed == "1"
+      SetErrorLevel 2
+    ${Else}
+      SetErrorLevel 0
+    ${EndIf}
     Quit
   ${EndIf}
 
@@ -383,6 +391,15 @@ Function nsInstallPageLeave
     Abort
   ${EndIf}
 
+  ; 安装前先关闭正在运行的 GitGUI，避免旧程序占用 exe 导致覆盖失败
+  Call CloseRunningApp
+  ${If} $R2 == "1"
+    Abort
+  ${ElseIf} $R2 == "2"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "无法关闭正在运行的 GitGUI，请手动退出后重试。"
+    Abort
+  ${EndIf}
+
   ${IfNot} ${UAC_IsAdmin}
     WriteINIStr "$TEMP\GitGUI-setup-state.ini" state mode "all"
     WriteINIStr "$TEMP\GitGUI-setup-state.ini" state dir "$INSTDIR"
@@ -416,6 +433,15 @@ FunctionEnd
 
 ; ---------- 安装进度页（与其他页面一致的 nsDialogs 纯自定义页） ----------
 Function nsProgressPagePre
+  ; 提权后的内层实例和静默安装也必须在写入前再次确认旧进程已退出
+  Call CloseRunningApp
+  ${If} $R2 != "0"
+    ${If} $R2 == "2"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "无法关闭正在运行的 GitGUI，请手动退出后重试。"
+    ${EndIf}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   System::Call 'user32::ShowWindow(p $HWNDPARENT, i 0)i'
   InitPluginsDir
   Call LoadFonts
@@ -473,8 +499,14 @@ FunctionEnd
 Function OnProgressShow
   GetFunctionAddress $0 OnProgressShow
   nsDialogs::KillTimer $0
+  StrCpy $installFailed "0"
   GetFunctionAddress $0 ProgressWorker
   BgWorker::CallAndWait
+  ${If} $installFailed == "1"
+    MessageBox MB_OK|MB_ICONSTOP "$installError"
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   Call ShowInstallFinished
 FunctionEnd
 
@@ -525,14 +557,62 @@ Function InstallProgressCb
   SendMessage $hProgPct ${WM_SETTEXT} 0 "STR:$R2%"
 FunctionEnd
 
+; 关闭正在运行的 GitGUI：$R2 = 0 成功或未运行，1 用户取消，2 无法关闭
+Function CloseRunningApp
+  StrCpy $R2 "0"
+  ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+  ${If} $R0 != 0
+    Return
+  ${EndIf}
+  ${IfNot} ${Silent}
+  ${AndIfNot} ${isUpdated}
+  ${AndIf} $autoInstall != "1"
+  ${AndIf} $appCloseConfirmed != "1"
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "GitGUI 正在运行，安装前需要先关闭。$\r$\n是否立即关闭 GitGUI 并继续安装？" /SD IDCANCEL IDOK appCloseConfirmedLabel
+    StrCpy $R2 "1"
+    Return
+  ${EndIf}
+  appCloseConfirmedLabel:
+  StrCpy $appCloseConfirmed "1"
+  StrCpy $appCloseRetries 0
+  appCloseLoop:
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 != 0
+      Return
+    ${EndIf}
+    ${nsProcess::CloseProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    Sleep 400
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 == 0
+      ${nsProcess::KillProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+      Sleep 400
+    ${EndIf}
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 != 0
+      Return
+    ${EndIf}
+    IntOp $appCloseRetries $appCloseRetries + 1
+    ${If} $appCloseRetries >= 10
+      StrCpy $R2 "2"
+      Return
+    ${EndIf}
+    Sleep 300
+    Goto appCloseLoop
+FunctionEnd
+
 ; 安装体只保留一份；执行页结束后 NSIS 自动进入完成页，无需再起辅助进程模拟点击
 Function DoInstall
+  StrCpy $installFailed "0"
+  StrCpy $installError ""
   InitPluginsDir
   StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  Call CloseRunningApp
+  ${If} $R2 != "0"
+    StrCpy $installFailed "1"
+    StrCpy $installError "无法关闭正在运行的 GitGUI，请手动退出 GitGUI 后重新安装。"
+    Return
+  ${EndIf}
   !insertmacro setLinkVars
-  ${ifNot} ${UAC_IsInnerInstance}
-    !insertmacro CHECK_APP_RUNNING
-  ${endif}
 
   StrCpy $keepShortcuts "false"
   !insertmacro setIsTryToKeepShortcuts
@@ -550,6 +630,17 @@ Function DoInstall
     !insertmacro uninstallOldVersion HKEY_CURRENT_USER
     !insertmacro handleUninstallResult HKEY_CURRENT_USER
   ${endIf}
+
+  ; 旧版本卸载后必须确认旧 exe 已被删除，避免被占用时解压静默跳过却写入新版本号
+  ${If} ${FileExists} "$appExe"
+    ClearErrors
+    Delete "$appExe"
+    ${If} ${FileExists} "$appExe"
+      StrCpy $installFailed "1"
+      StrCpy $installError "旧版本 GitGUI 文件被占用，无法替换。请退出 GitGUI 后重试。"
+      Return
+    ${EndIf}
+  ${EndIf}
 
   SetOutPath $INSTDIR
   !ifdef UNINSTALLER_ICON
@@ -580,6 +671,12 @@ Function DoInstall
     ${EndIf}
     Delete "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
   !endif
+
+  ${IfNot} ${FileExists} "$appExe"
+    StrCpy $installFailed "1"
+    StrCpy $installError "GitGUI 程序文件解压失败，请检查磁盘空间或安全软件拦截后重试。"
+    Return
+  ${EndIf}
 
   WriteUninstaller "$INSTDIR\${UNINSTALL_FILENAME}"
 
@@ -633,14 +730,34 @@ SectionEnd
 
 ; ---------- 卸载 ----------
 Function un.checkAppRunning
-  nsExec::Exec `"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${APP_EXECUTABLE_FILENAME}\""`
-  Pop $0
-  ${If} $0 == 0
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "GitGUI 正在运行，是否关闭后继续？" /SD IDOK IDOK unKillApp
-    Quit
-    unKillApp:
-    nsExec::Exec `taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" /FI "PID ne $pid"`
+  ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+  ${If} $R0 != 0
+    Return
   ${EndIf}
+  ${IfNot} ${Silent}
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "GitGUI 正在运行，卸载前需要先关闭。$\r$\n是否立即关闭 GitGUI 并继续卸载？" /SD IDCANCEL IDOK unKillApp
+    Quit
+  ${EndIf}
+  unKillApp:
+  StrCpy $R1 0
+  unKillLoop:
+    ${nsProcess::CloseProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    Sleep 300
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 == 0
+      ${nsProcess::KillProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+      Sleep 300
+    ${EndIf}
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 != 0
+      Return
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 >= 10
+      MessageBox MB_OK|MB_ICONEXCLAMATION "无法关闭正在运行的 GitGUI，请手动退出后重试。" /SD IDOK
+      Quit
+    ${EndIf}
+    Goto unKillLoop
 FunctionEnd
 
 Function un.onInit

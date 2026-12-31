@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { UpdateCheckResult } from '@shared/types'
-import { askConfirm, installUpdate, setTheme, state } from '../store'
+import { askConfirm, installUpdate, promptUpdate, setTheme, state } from '../store'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -18,9 +18,11 @@ const statusText = computed(() => {
     return `正在下载 v${state.update.version}（${state.update.percent}%）`
   }
   if (state.update.status === 'ready') return `v${state.update.version} 已下载，重启后生效`
+  if (state.update.status === 'available') return `发现新版本 v${state.update.version}`
   const res = checkResult.value
   if (!res) return '自动检查新版本'
   if (res.status === 'latest') return '已是最新版本'
+  if (res.status === 'available') return `发现新版本 v${res.version}`
   if (res.status === 'downloading') return `正在下载 v${res.version}`
   if (res.status === 'ready') return `v${res.version} 已下载`
   return `检查失败：${res.message || '请检查网络连接'}`
@@ -114,6 +116,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
             @click="installUpdate()"
           >
             重启并更新
+          </button>
+          <button
+            v-else-if="state.update.status === 'available'"
+            type="button"
+            class="ab-btn primary"
+            @click="promptUpdate()"
+          >
+            立即更新
           </button>
           <button
             v-else
