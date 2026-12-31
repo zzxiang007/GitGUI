@@ -1,7 +1,7 @@
 {
   "name": "GitGUI",
   "productName": "GitGUI",
-  "version": "0.3.0",
+  "version": "0.3.10",
   "description": "轻量级 Git 客户端",
   "private": true,
   "scripts": {
