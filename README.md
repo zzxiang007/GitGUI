@@ -7,7 +7,7 @@
 <p align="center">轻量级 Git 客户端</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.12-0071e3" alt="version 0.3.12">
+  <img src="https://img.shields.io/badge/version-0.4.0-0071e3" alt="version 0.4.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-6e6e73" alt="platform Windows 10 / 11 x64">
   <img src="https://img.shields.io/badge/language-简体中文-248a3d" alt="language 简体中文">
 </p>
