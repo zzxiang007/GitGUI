@@ -759,10 +759,6 @@ textarea::placeholder {
   background: var(--blue-tint);
 }
 
-.update-pill .upd-spin {
-  animation: spin 1.6s linear infinite;
-}
-
 /* 窗口控制：Windows 风格（最小化 / 最大化 / 关闭），固定在顶栏最右（勿移左） */
 .caps {
   display: flex;

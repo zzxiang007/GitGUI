@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
             <Icon name="update" :size="12" :stroke="1.9" />重启更新 v{{ state.update.version }}
           </button>
           <span v-else-if="state.update.status === 'downloading'" class="update-pill is-downloading" :title="`正在下载 v${state.update.version}（${state.update.percent}%）`">
-            <Icon name="update" :size="12" :stroke="1.9" class="upd-spin" />正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
+            <span class="spinner sm"></span>正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
           </span>
           <button
             v-else-if="updatePromptVisible"
@@ -656,7 +656,7 @@ onBeforeUnmount(() => {
             <Icon name="update" :size="12" :stroke="1.9" />重启更新 v{{ state.update.version }}
           </button>
           <span v-else-if="state.update.status === 'downloading'" class="update-pill is-downloading" :title="`正在下载 v${state.update.version}（${state.update.percent}%）`">
-            <Icon name="update" :size="12" :stroke="1.9" class="upd-spin" />正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
+            <span class="spinner sm"></span>正在下载 v{{ state.update.version }} · {{ state.update.percent }}%
           </span>
           <button
             v-else-if="updatePromptVisible"
