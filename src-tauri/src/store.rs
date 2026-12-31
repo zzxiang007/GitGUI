@@ -71,7 +71,6 @@ pub fn add_recent(repo_path: &str) -> Vec<RecentRepo> {
             last_opened: unix_ms(),
         },
     );
-    list.truncate(8);
     persist(&list);
     list
 }
