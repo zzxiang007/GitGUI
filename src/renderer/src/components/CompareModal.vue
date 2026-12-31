@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { BranchCompare, CompareFile, DiffResult } from '@shared/types'
-import { state, closeCompare, doMergeBranch, loadBranches, loadRemoteRefs, errText } from '../store'
+import { state, closeCompare, doMergeBranch, loadBranches, loadRemoteRefs, errText, isScrolling } from '../store'
+import { runBackground } from '../gitQueue'
 import { translateError } from '../errors'
 import DiffToolbar from './DiffToolbar.vue'
 import DiffView from './DiffView.vue'
@@ -19,21 +20,31 @@ const diffText = ref('')
 const diffBinary = ref(false)
 const diffNote = ref('')
 const diffLoading = ref(false)
+const diffRequesting = ref(false)
 const diffNav = ref({ count: 0, index: -1 })
 const diffRef = ref<InstanceType<typeof DiffView> | null>(null)
+const searchEl = ref<HTMLInputElement | null>(null)
 
 let compareToken = 0
 let diffToken = 0
+let diffSlowTimer: number | undefined
 const fileDiffCache = new Map<string, DiffResult>()
-const fileDiffInflight = new Map<string, Promise<DiffResult>>()
+const fileDiffInflight = new Map<string, { promise: Promise<DiffResult>; background: boolean }>()
 let hoverTimer: number | undefined
 let hoverPath = ''
+
+function clearDiffSlowTimer(): void {
+  if (diffSlowTimer !== undefined) {
+    window.clearTimeout(diffSlowTimer)
+    diffSlowTimer = undefined
+  }
+}
 
 function fileDiffKey(b: string, h: string, path: string): string {
   return `${b}\0${h}\0${path}`
 }
 
-function fetchFileDiff(b: string, h: string, path: string, mergeBase?: string): Promise<DiffResult> {
+function fetchFileDiff(b: string, h: string, path: string, mergeBase?: string, background = false): Promise<DiffResult> {
   const key = fileDiffKey(b, h, path)
   const hit = fileDiffCache.get(key)
   if (hit) {
@@ -42,8 +53,9 @@ function fetchFileDiff(b: string, h: string, path: string, mergeBase?: string): 
     return Promise.resolve(hit)
   }
   const inflight = fileDiffInflight.get(key)
-  if (inflight) return inflight
-  const promise = window.api.compareFileDiff(b, h, path, mergeBase).then((res) => {
+  if (inflight && (inflight.background || !background)) return inflight.promise
+  const request = (): Promise<DiffResult> => window.api.compareFileDiff(b, h, path, mergeBase)
+  const promise = (background ? runBackground(request) : request()).then((res) => {
     fileDiffCache.set(key, res)
     if (fileDiffCache.size > 80) {
       const oldest = fileDiffCache.keys().next().value
@@ -51,10 +63,14 @@ function fetchFileDiff(b: string, h: string, path: string, mergeBase?: string): 
     }
     return res
   })
-  fileDiffInflight.set(key, promise)
+  fileDiffInflight.set(key, { promise, background })
   promise.then(
-    () => fileDiffInflight.delete(key),
-    () => fileDiffInflight.delete(key)
+    () => {
+      if (fileDiffInflight.get(key)?.promise === promise) fileDiffInflight.delete(key)
+    },
+    () => {
+      if (fileDiffInflight.get(key)?.promise === promise) fileDiffInflight.delete(key)
+    }
   )
   return promise
 }
@@ -65,10 +81,21 @@ function hoverFile(path: string): void {
   hoverPath = path
   hoverTimer = window.setTimeout(() => {
     hoverTimer = undefined
-    if (hoverPath === path && path !== selectedPath.value && data.value) {
-      void fetchFileDiff(base.value, head.value, path, data.value.mergeBase).catch(() => {})
+    if (hoverPath !== path || path === selectedPath.value || !data.value) return
+    if (isScrolling()) {
+      hoverFile(path)
+      return
     }
+    void fetchFileDiff(base.value, head.value, path, data.value.mergeBase, true).catch(() => {})
   }, 100)
+}
+
+function cancelHoverTimer(): void {
+  if (hoverTimer !== undefined) {
+    window.clearTimeout(hoverTimer)
+    hoverTimer = undefined
+  }
+  hoverPath = ''
 }
 
 watch(
@@ -166,9 +193,12 @@ function statusText(s: string): string {
 async function load(): Promise<void> {
   const tok = ++compareToken
   diffToken++
+  clearDiffSlowTimer()
+  cancelHoverTimer()
   fileDiffCache.clear()
   fileDiffInflight.clear()
   diffLoading.value = false
+  diffRequesting.value = false
   data.value = null
   error.value = ''
   diffText.value = ''
@@ -198,26 +228,37 @@ async function load(): Promise<void> {
 async function selectFile(path: string): Promise<void> {
   selectedPath.value = path
   const tok = ++diffToken
-  diffText.value = ''
-  diffBinary.value = false
-  diffNote.value = ''
+  clearDiffSlowTimer()
   diffNav.value = { count: 0, index: -1 }
   if (!path) {
     diffLoading.value = false
+    diffRequesting.value = false
+    diffText.value = ''
+    diffBinary.value = false
+    diffNote.value = ''
     return
   }
-  diffLoading.value = true
   const b = base.value
   const h = head.value
   const mergeBase = data.value?.mergeBase
+  diffLoading.value = false
+  diffRequesting.value = true
+  diffSlowTimer = window.setTimeout(() => {
+    diffSlowTimer = undefined
+    if (tok === diffToken) diffLoading.value = true
+  }, 110)
   try {
     const res: DiffResult = await fetchFileDiff(b, h, path, mergeBase)
+    clearDiffSlowTimer()
     if (tok !== diffToken) return
+    diffRequesting.value = false
     diffText.value = res.text
     diffBinary.value = res.binary
     diffNote.value = res.note || ''
   } catch (e) {
+    clearDiffSlowTimer()
     if (tok !== diffToken) return
+    diffRequesting.value = false
     diffNote.value = translateError(errText(e))
   } finally {
     if (tok === diffToken) diffLoading.value = false
@@ -228,6 +269,77 @@ function onNav(v: { count: number; index: number }): void {
   diffNav.value = v
 }
 
+function focusSearch(): void {
+  searchEl.value?.focus()
+  searchEl.value?.select()
+}
+
+function onSearchEsc(e: KeyboardEvent): void {
+  e.preventDefault()
+  e.stopPropagation()
+  if (q.value) {
+    q.value = ''
+    focusSearch()
+    return
+  }
+  closeCompare()
+}
+
+function moveFile(delta: number): void {
+  const list = shownFiles.value
+  if (!list.length) return
+  const idx = list.findIndex((f) => f.path === selectedPath.value)
+  const baseIdx = idx < 0 ? 0 : idx
+  const next = list[Math.min(list.length - 1, Math.max(0, baseIdx + delta))]
+  if (next && next.path !== selectedPath.value) void selectFile(next.path)
+}
+
+function onWinKey(e: KeyboardEvent): void {
+  if (!state.compare) return
+  if (state.confirmReq || state.cloneModal || state.statsOpen || state.folderPickerTarget || state.conflictPayload) return
+  if (state.ctxMenu || state.fileCtxMenu) return
+  const t = e.target as HTMLElement | null
+  const tag = t?.tagName ?? ''
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || !!t?.isContentEditable
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    focusSearch()
+    return
+  }
+  if (e.ctrlKey || e.metaKey) return
+  if (e.altKey) {
+    if (typing) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      diffRef.value?.nextChange()
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      diffRef.value?.prevChange()
+    }
+    return
+  }
+  if (typing) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    closeCompare()
+    return
+  }
+  if (tag === 'SELECT') return
+  const list = shownFiles.value
+  if (!list.length) return
+  const page = Math.max(1, Math.floor((document.querySelector('.cmp-list')?.clientHeight ?? 360) / 38) - 1)
+  let delta = 0
+  if (e.key === 'ArrowDown' || e.key === 'j') delta = 1
+  else if (e.key === 'ArrowUp' || e.key === 'k') delta = -1
+  else if (e.key === 'PageDown') delta = page
+  else if (e.key === 'PageUp') delta = -page
+  else if (e.key === 'Home') delta = -list.length
+  else if (e.key === 'End') delta = list.length
+  if (!delta) return
+  e.preventDefault()
+  moveFile(delta)
+}
+
 function mergeNow(): void {
   if (!canMergeIntoCurrent.value || state.busy || mergeBlockedReason.value) return
   const target = head.value
@@ -236,9 +348,16 @@ function mergeNow(): void {
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', onWinKey)
   if (!state.branches.length) void loadBranches()
   if (!state.remoteBranches.length) void loadRemoteRefs()
   await load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWinKey)
+  clearDiffSlowTimer()
+  cancelHoverTimer()
 })
 </script>
 
@@ -301,7 +420,14 @@ onMounted(async () => {
         <aside class="cmp-files">
           <div class="cmp-search-wrap">
             <Icon name="search" :size="13" class="cmp-search-ico" />
-            <input v-model="q" class="cmp-search" placeholder="筛选文件" spellcheck="false" />
+            <input
+              ref="searchEl"
+              v-model="q"
+              class="cmp-search"
+              placeholder="筛选文件（Ctrl+F）"
+              spellcheck="false"
+              @keydown.esc="onSearchEsc"
+            />
             <button v-if="q" class="cmp-search-clear" title="清除" @click="q = ''">
               <Icon name="x" :size="12" />
             </button>
@@ -322,8 +448,8 @@ onMounted(async () => {
                 <span v-if="f.dir" class="cmp-file-dir">{{ f.dir }}</span>
               </span>
               <span class="cmp-file-nums">
-                <span v-if="f.additions" class="add">+{{ f.additions }}</span>
-                <span v-if="f.deletions" class="del">−{{ f.deletions }}</span>
+                <span class="add" :class="{ zero: !f.additions }">+{{ f.additions }}</span>
+                <span class="del" :class="{ zero: !f.deletions }">−{{ f.deletions }}</span>
               </span>
               <span v-if="f.status !== 'M'" class="cmp-st" :class="'st-' + f.status">{{ statusText(f.status) }}</span>
             </button>
@@ -348,8 +474,8 @@ onMounted(async () => {
               @next="diffRef?.nextChange()"
             >
               <span class="cmp-tb-nums">
-                <span v-if="selectedFile.additions" class="add">+{{ selectedFile.additions }}</span>
-                <span v-if="selectedFile.deletions" class="del">−{{ selectedFile.deletions }}</span>
+                <span class="add" :class="{ zero: !selectedFile.additions }">+{{ selectedFile.additions }}</span>
+                <span class="del" :class="{ zero: !selectedFile.deletions }">−{{ selectedFile.deletions }}</span>
               </span>
             </DiffToolbar>
             <DiffView
@@ -359,6 +485,7 @@ onMounted(async () => {
               :binary="diffBinary"
               :note="diffNote"
               :loading="diffLoading"
+              :pending="diffRequesting"
               :can-hunk="false"
               @nav="onNav"
             />
@@ -617,6 +744,7 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 2px 6px 10px;
 }
 
@@ -671,10 +799,16 @@ onMounted(async () => {
 
 .cmp-file-nums {
   flex: none;
+  min-width: 34px;
   display: inline-flex;
   flex-direction: column;
   align-items: flex-end;
   line-height: 15px;
+}
+
+.cmp-file-nums .zero,
+.cmp-tb-nums .zero {
+  opacity: 0;
 }
 
 .cmp-st {
@@ -725,7 +859,9 @@ onMounted(async () => {
   flex: none;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  min-width: 56px;
 }
 
 .cmp-diff-empty {

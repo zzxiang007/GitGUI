@@ -36,11 +36,11 @@ const navText = computed(() =>
     <slot name="actions"></slot>
     <span class="spacer"></span>
     <div class="diff-nav" :class="{ off: !nav.count }">
-      <button type="button" class="dn-btn" title="上一处改动" :disabled="!nav.count" @click="emit('prev')">
+      <button type="button" class="dn-btn" title="上一处改动（Alt+↑）" :disabled="!nav.count" @click="emit('prev')">
         <Icon name="chevron-up" :size="12" :stroke="2.2" />
       </button>
       <span class="dn-text">{{ navText }}</span>
-      <button type="button" class="dn-btn" title="下一处改动" :disabled="!nav.count" @click="emit('next')">
+      <button type="button" class="dn-btn" title="下一处改动（Alt+↓）" :disabled="!nav.count" @click="emit('next')">
         <Icon name="chevron-down" :size="12" :stroke="2.2" />
       </button>
     </div>
@@ -52,7 +52,7 @@ const navText = computed(() =>
         <Icon name="lines" :size="15" />
       </button>
     </div>
-    <button v-if="!hideOpen" type="button" class="icon-btn" title="在编辑器中打开" @click="emit('open')">
+    <button v-if="!hideOpen" type="button" class="icon-btn" title="在编辑器中打开（Enter）" @click="emit('open')">
       <Icon name="external" :size="15" />
     </button>
   </div>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { BlameData, BlameLine, CommitSummary, DiffResult } from '@shared/types'
-import { errText, openFileCtxMenu, state, toast } from '../store'
+import { errText, isModalOpen, isScrolling, openFileCtxMenu, state, toast } from '../store'
+import { runBackground, cancelLowPriority } from '../gitQueue'
 import { translateError } from '../errors'
 import { splitTypePrefix, typeStyle } from '../commitTypes'
 import { usePaneResize } from '../usePaneResize'
@@ -29,6 +30,8 @@ interface TreeRow {
 }
 
 const query = ref('')
+const searchEl = ref<HTMLInputElement | null>(null)
+const treeEl = ref<HTMLElement | null>(null)
 const fileList = ref<string[]>([])
 const filesLoading = ref(false)
 const filesError = ref('')
@@ -43,6 +46,7 @@ const diffText = ref('')
 const diffBinary = ref(false)
 const diffNote = ref('')
 const diffPending = ref(false)
+const diffRequesting = ref(false)
 const diffError = ref('')
 const diffRef = ref<InstanceType<typeof DiffView> | null>(null)
 const diffNav = ref({ count: 0, index: -1 })
@@ -347,10 +351,18 @@ async function openExplorerFile(): Promise<void> {
 
 const commitsCache = new Map<string, CommitSummary[]>()
 const diffCache = new Map<string, DiffResult>()
-const commitsInflight = new Map<string, Promise<CommitSummary[]>>()
-const diffInflight = new Map<string, Promise<DiffResult>>()
+const commitsInflight = new Map<string, { promise: Promise<CommitSummary[]>; background: boolean }>()
+const diffInflight = new Map<string, { promise: Promise<DiffResult>; background: boolean }>()
 let hoverPrefetchTimer: number | undefined
 let hoverPrefetchPath = ''
+let exDiffSlowTimer: number | undefined
+
+function clearExDiffSlowTimer(): void {
+  if (exDiffSlowTimer !== undefined) {
+    window.clearTimeout(exDiffSlowTimer)
+    exDiffSlowTimer = undefined
+  }
+}
 
 function cacheSet<T>(map: Map<string, T>, key: string, value: T, limit: number): void {
   map.delete(key)
@@ -361,35 +373,56 @@ function cacheSet<T>(map: Map<string, T>, key: string, value: T, limit: number):
   }
 }
 
-function fetchFileCommits(path: string): Promise<CommitSummary[]> {
-  const running = commitsInflight.get(path)
-  if (running) return running
-  const promise = window.api.fileCommits(path, 200)
-  commitsInflight.set(path, promise)
+function fetchFileCommits(path: string, background = false): Promise<CommitSummary[]> {
+  const hit = commitsInflight.get(path)
+  if (hit && (hit.background || !background)) return hit.promise
+  const promise = background
+    ? runBackground(() => window.api.fileCommits(path, 200))
+    : window.api.fileCommits(path, 200)
+  commitsInflight.set(path, { promise, background })
   promise.then(
-    () => commitsInflight.delete(path),
-    () => commitsInflight.delete(path)
+    () => {
+      if (commitsInflight.get(path)?.promise === promise) commitsInflight.delete(path)
+    },
+    () => {
+      if (commitsInflight.get(path)?.promise === promise) commitsInflight.delete(path)
+    }
   )
   return promise
 }
 
-function fetchCommitDiff(hash: string, path: string): Promise<DiffResult> {
+function fetchCommitDiff(hash: string, path: string, background = false): Promise<DiffResult> {
   const key = path + '\0' + hash
-  const hit = diffCache.get(key)
-  if (hit) {
+  const cached = diffCache.get(key)
+  if (cached) {
     diffCache.delete(key)
-    diffCache.set(key, hit)
-    return Promise.resolve(hit)
+    diffCache.set(key, cached)
+    return Promise.resolve(cached)
   }
-  const running = diffInflight.get(key)
-  if (running) return running
-  const promise = window.api.commitFileDiff(hash, path)
-  diffInflight.set(key, promise)
+  const hit = diffInflight.get(key)
+  if (hit && (hit.background || !background)) return hit.promise
+  const promise = background
+    ? runBackground(() => window.api.commitFileDiff(hash, path))
+    : window.api.commitFileDiff(hash, path)
+  diffInflight.set(key, { promise, background })
   promise.then(
-    () => diffInflight.delete(key),
-    () => diffInflight.delete(key)
+    () => {
+      if (diffInflight.get(key)?.promise === promise) diffInflight.delete(key)
+    },
+    () => {
+      if (diffInflight.get(key)?.promise === promise) diffInflight.delete(key)
+    }
   )
   return promise
+}
+
+function cancelHoverPrefetch(): void {
+  if (hoverPrefetchTimer !== undefined) {
+    window.clearTimeout(hoverPrefetchTimer)
+    hoverPrefetchTimer = undefined
+  }
+  hoverPrefetchPath = ''
+  cancelLowPriority()
 }
 
 function onRowHover(r: TreeRow): void {
@@ -400,15 +433,19 @@ function onRowHover(r: TreeRow): void {
   hoverPrefetchTimer = window.setTimeout(() => {
     hoverPrefetchTimer = undefined
     if (hoverPrefetchPath !== path || path === state.explorerPath) return
+    if (isScrolling()) {
+      onRowHover(r)
+      return
+    }
     if (commitsCache.has(path)) return
     const repoKey = currentKey()
-    void fetchFileCommits(path)
+    void fetchFileCommits(path, true)
       .then((list) => {
         if (currentKey() !== repoKey) return
         cacheSet(commitsCache, path, list, 100)
         const first = list[0]
         if (!first) return
-        return fetchCommitDiff(first.hash, path).then((res) => {
+        return fetchCommitDiff(first.hash, path, true).then((res) => {
           if (currentKey() === repoKey) cacheSet(diffCache, path + '\0' + first.hash, res, 80)
         })
       })
@@ -437,6 +474,7 @@ function clearDataForRepo(): void {
   diffBinary.value = false
   diffNote.value = ''
   diffPending.value = false
+  diffRequesting.value = false
   diffError.value = ''
   commitsError.value = ''
   filesError.value = ''
@@ -444,10 +482,8 @@ function clearDataForRepo(): void {
   diffCache.clear()
   commitsInflight.clear()
   diffInflight.clear()
-  if (hoverPrefetchTimer !== undefined) {
-    window.clearTimeout(hoverPrefetchTimer)
-    hoverPrefetchTimer = undefined
-  }
+  clearExDiffSlowTimer()
+  cancelHoverPrefetch()
   blameSeq++
   blame.value = null
   blameError.value = ''
@@ -457,9 +493,11 @@ function clearDataForRepo(): void {
 
 async function loadCommitDiff(hash: string, path: string): Promise<void> {
   const seq = ++diffSeq
+  clearExDiffSlowTimer()
   const key = path + '\0' + hash
   const hit = diffCache.get(key)
   if (hit) {
+    diffRequesting.value = false
     diffPending.value = false
     diffError.value = ''
     diffText.value = hit.text
@@ -467,21 +505,27 @@ async function loadCommitDiff(hash: string, path: string): Promise<void> {
     diffNote.value = hit.note ?? ''
     return
   }
-  diffPending.value = true
+  diffPending.value = false
+  diffRequesting.value = true
   diffError.value = ''
-  diffText.value = ''
-  diffBinary.value = false
-  diffNote.value = ''
+  exDiffSlowTimer = window.setTimeout(() => {
+    exDiffSlowTimer = undefined
+    if (seq === diffSeq) diffPending.value = true
+  }, 110)
   try {
     const res = await fetchCommitDiff(hash, path)
     cacheSet(diffCache, key, res, 80)
+    clearExDiffSlowTimer()
     if (seq !== diffSeq) return
+    diffRequesting.value = false
     diffText.value = res.text
     diffBinary.value = res.binary
     diffNote.value = res.note ?? ''
     diffPending.value = false
   } catch (e) {
+    clearExDiffSlowTimer()
     if (seq !== diffSeq) return
+    diffRequesting.value = false
     diffPending.value = false
     diffText.value = ''
     diffBinary.value = false
@@ -492,6 +536,7 @@ async function loadCommitDiff(hash: string, path: string): Promise<void> {
 
 async function loadFileHistory(path: string): Promise<void> {
   const seq = ++historySeq
+  clearExDiffSlowTimer()
   commitsError.value = ''
   const hit = commitsCache.get(path)
   if (hit) {
@@ -503,6 +548,7 @@ async function loadFileHistory(path: string): Promise<void> {
     diffBinary.value = false
     diffNote.value = ''
     diffPending.value = false
+    diffRequesting.value = false
     diffError.value = ''
     if (hit[0]) void loadCommitDiff(hit[0].hash, path)
     return
@@ -515,6 +561,7 @@ async function loadFileHistory(path: string): Promise<void> {
   diffBinary.value = false
   diffNote.value = ''
   diffPending.value = false
+  diffRequesting.value = false
   diffError.value = ''
   try {
     const list = await fetchFileCommits(path)
@@ -586,6 +633,7 @@ async function loadTree(): Promise<void> {
       diffBinary.value = false
       diffNote.value = ''
       diffPending.value = false
+      diffRequesting.value = false
     }
   } catch (e) {
     if (seq !== filesSeq) return
@@ -651,19 +699,123 @@ watch(
   { immediate: true }
 )
 
+const fileRows = computed(() => rows.value.filter((r) => r.kind === 'file'))
+
+function focusSearch(): void {
+  searchEl.value?.focus()
+  searchEl.value?.select()
+}
+
+function onQueryEsc(): void {
+  if (query.value) query.value = ''
+  else searchEl.value?.blur()
+}
+
+function selectFileRow(i: number): void {
+  const row = fileRows.value[i]
+  if (!row || row.path === state.explorerPath) return
+  void selectFile(row.path)
+}
+
+function moveFileSelection(delta: number): void {
+  const list = fileRows.value
+  if (!list.length) return
+  const idx = list.findIndex((r) => r.path === state.explorerPath)
+  const base = idx < 0 ? 0 : idx
+  selectFileRow(Math.min(list.length - 1, Math.max(0, base + delta)))
+}
+
+function onWinKey(e: KeyboardEvent): void {
+  if (state.view !== 'explorer' || isModalOpen()) return
+  if (state.repoMenu || state.branchMenu || state.moreMenu || state.ctxMenu || state.fileCtxMenu) return
+  const t = e.target as HTMLElement | null
+  const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    focusSearch()
+    return
+  }
+  if (e.ctrlKey || e.metaKey) return
+  if (e.altKey) {
+    if (typing) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      diffRef.value?.nextChange()
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      diffRef.value?.prevChange()
+    }
+    return
+  }
+  if (typing) return
+  const onControl = !!t?.closest('button, select, a, [role="button"]')
+  if (e.key === 'Escape') {
+    if (query.value) {
+      e.preventDefault()
+      query.value = ''
+    }
+    return
+  }
+  if (e.key === 'Enter') {
+    if (onControl) return
+    if (selectedPath.value) {
+      e.preventDefault()
+      void openExplorerFile()
+    }
+    return
+  }
+  if (onControl) return
+  if (t?.closest('.ex-commits, .bl-body')) return
+  const list = fileRows.value
+  if (!list.length) return
+  const page = Math.max(1, Math.floor((treeEl.value?.clientHeight ?? 400) / 32) - 1)
+  if (e.key === 'ArrowDown' || e.key === 'j') {
+    e.preventDefault()
+    moveFileSelection(1)
+  } else if (e.key === 'ArrowUp' || e.key === 'k') {
+    e.preventDefault()
+    moveFileSelection(-1)
+  } else if (e.key === 'PageDown') {
+    e.preventDefault()
+    moveFileSelection(page)
+  } else if (e.key === 'PageUp') {
+    e.preventDefault()
+    moveFileSelection(-page)
+  } else if (e.key === 'Home') {
+    e.preventDefault()
+    selectFileRow(0)
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    selectFileRow(list.length - 1)
+  }
+}
+
 onMounted(() => {
   window.addEventListener('resize', measureBlame)
+  window.addEventListener('keydown', onWinKey)
   if (state.view === 'explorer' && state.status) void loadTree()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', measureBlame)
+  window.removeEventListener('keydown', onWinKey)
+  cancelHoverPrefetch()
+  clearExDiffSlowTimer()
   filesSeq++
   historySeq++
   diffSeq++
   blameSeq++
   fullSeq++
 })
+
+watch(
+  () => [state.explorerPath, query.value] as const,
+  () => {
+    void nextTick(() => {
+      treeEl.value?.querySelector('.ex-row.sel')?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+)
 </script>
 
 <template>
@@ -672,13 +824,20 @@ onBeforeUnmount(() => {
       <div class="list-toolbar">
         <div class="search-wrap">
           <Icon name="search" :size="14" class="search-ico" />
-          <input v-model="query" class="search-input" placeholder="搜索文件" spellcheck="false" />
+          <input
+            ref="searchEl"
+            v-model="query"
+            class="search-input"
+            placeholder="搜索文件（Ctrl+F）"
+            spellcheck="false"
+            @keydown.esc.stop.prevent="onQueryEsc"
+          />
           <button v-if="query" class="search-clear" title="清除" @click="query = ''">
             <Icon name="x" :size="12" />
           </button>
         </div>
       </div>
-      <div class="ex-tree">
+      <div ref="treeEl" class="ex-tree" tabindex="-1" aria-label="仓库文件" @mouseleave="cancelHoverPrefetch()">
         <template v-if="rows.length">
           <div
             v-for="r in rows"
@@ -848,8 +1007,10 @@ onBeforeUnmount(() => {
               <span>{{ fmtDate(selectedCommit.date) }}</span>
               <span class="ex-hash-pill">{{ selectedCommit.shortHash }}</span>
               <span class="spacer"></span>
-              <span v-if="diffStats.additions" class="ex-add">+{{ diffStats.additions }}</span>
-              <span v-if="diffStats.deletions" class="ex-del">−{{ diffStats.deletions }}</span>
+              <span class="ex-nums">
+                <span class="ex-add" :class="{ zero: !diffStats.additions }">+{{ diffStats.additions }}</span>
+                <span class="ex-del" :class="{ zero: !diffStats.deletions }">−{{ diffStats.deletions }}</span>
+              </span>
             </div>
           </div>
           <FileContentView
@@ -870,6 +1031,7 @@ onBeforeUnmount(() => {
             :preview-source="{ path: selectedPath, hash: selectedCommit.hash }"
             :note="diffNote"
             :loading="diffPending"
+            :pending="diffRequesting"
             :can-hunk="false"
             @nav="onDiffNav"
           />
@@ -966,6 +1128,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 4px 8px 12px;
 }
 
@@ -1290,6 +1453,19 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+.ex-nums {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 52px;
+}
+
+.ex-nums .zero {
+  opacity: 0;
 }
 
 .ex-empty {

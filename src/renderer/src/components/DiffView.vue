@@ -51,6 +51,7 @@ const props = defineProps<{
   previewSource?: BinarySource | null
   note?: string
   loading?: boolean
+  pending?: boolean
   staged?: boolean
   canHunk?: boolean
   busy?: boolean
@@ -115,6 +116,7 @@ watch(
   () => {
     currentChange.value = -1
     scrollTop.value = 0
+    modeAnchor.value = { block: 0, offset: 0 }
     void nextTick(() => {
       if (bodyEl.value) bodyEl.value.scrollTop = 0
       measure()
@@ -122,15 +124,43 @@ watch(
   }
 )
 
+const modeAnchor = ref<{ block: number; offset: number }>({ block: 0, offset: 0 })
+
+function captureAnchor(): void {
+  const ys = layout.value.blockYs
+  if (!ys.length) return
+  let lo = 0
+  let hi = ys.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (ys[mid] <= scrollTop.value) lo = mid
+    else hi = mid - 1
+  }
+  modeAnchor.value = { block: lo, offset: scrollTop.value - ys[lo] }
+}
+
 watch(
   () => props.mode,
   () => {
-    void nextTick(measure)
+    const anchor = { ...modeAnchor.value }
+    void nextTick(() => {
+      measure()
+      const el = bodyEl.value
+      const ys = layout.value.blockYs
+      if (!el || !ys.length) return
+      const i = Math.min(ys.length - 1, Math.max(0, anchor.block))
+      const maxTop = Math.max(0, layout.value.totalH - el.clientHeight)
+      const top = Math.min(maxTop, Math.max(0, ys[i] + anchor.offset))
+      el.scrollTop = top
+      scrollTop.value = top
+      captureAnchor()
+    })
   }
 )
 
 function onScroll(e: Event): void {
   scrollTop.value = (e.target as HTMLElement).scrollTop
+  captureAnchor()
 }
 
 const headerText = computed(() => parsed.value.header)
@@ -341,6 +371,7 @@ function wrapCountFloat(text: string, maxW: number): number {
 const layout = computed(() => {
   const rows: VRow[] = []
   const blockYs: number[] = []
+  const blockHunks: number[] = []
   const hs = hunks.value
   const split = props.mode === 'split'
   const stack = stackSplit.value
@@ -365,6 +396,7 @@ const layout = computed(() => {
         } else if (block < 0) {
           block = blockCount++
           blockYs.push(y)
+          blockHunks.push(hi)
         }
         const rowH = wrapCount(line.text, maxW) * LINE_H
         rows.push({ kind: 'line', key: `l${hi}-${li}`, y, h: rowH, hunkIndex: hi, block, line })
@@ -387,6 +419,7 @@ const layout = computed(() => {
       }
       const block = blockCount++
       blockYs.push(y)
+      blockHunks.push(hi)
       const dels: DLine[] = []
       const adds: DLine[] = []
       while (i < ls.length && ls[i].type !== 'ctx') {
@@ -407,7 +440,7 @@ const layout = computed(() => {
       }
     }
   }
-  return { rows, totalH: y, stack, blockYs }
+  return { rows, totalH: y, stack, blockYs, blockHunks }
 })
 
 function lowerBound(rows: VRow[], y: number): number {
@@ -422,7 +455,8 @@ function lowerBound(rows: VRow[], y: number): number {
 }
 
 const visibleRows = computed<VRow[]>(() => {
-  if (props.loading || props.binary || props.note) return []
+  if (props.binary || props.note) return []
+  if (props.loading && !props.text) return []
   const rows = layout.value.rows
   if (!rows.length) return []
   const top = Math.max(0, scrollTop.value - OVERSCAN * LINE_H)
@@ -445,6 +479,11 @@ const changeCount = computed(() => {
 const safeChangeIndex = computed(() =>
   currentChange.value >= 0 && currentChange.value < changeCount.value ? currentChange.value : -1
 )
+
+const activeHunkIndex = computed(() => {
+  const i = safeChangeIndex.value
+  return i >= 0 ? (layout.value.blockHunks[i] ?? -1) : -1
+})
 
 watch(
   [changeCount, safeChangeIndex],
@@ -487,10 +526,13 @@ defineExpose({ nextChange, prevChange })
 </script>
 
 <template>
-  <div ref="bodyEl" class="diff-body" :class="[mode, { binary: showPreview }]" @scroll.passive="onScroll">
-    <div v-if="loading" class="diff-empty loading"><span class="spinner"></span><span>正在加载差异</span></div>
-    <div v-else-if="note" class="diff-empty">{{ note }}</div>
-    <div v-else-if="showPreview" class="binary-preview">
+  <div ref="bodyEl" class="diff-body" :class="[mode, { binary: showPreview, 'is-loading': loading && !!text }]" :aria-busy="loading || pending" @scroll.passive="onScroll">
+    <div v-if="loading" class="diff-progress" aria-hidden="true"><span></span></div>
+    <div v-if="loading && !text" class="diff-skeleton" aria-label="正在加载差异">
+      <div v-for="(w, i) in ['72%', '46%', '88%', '58%', '80%', '36%', '64%', '50%']" :key="i" class="ds-row" :style="{ width: w }"></div>
+    </div>
+    <div v-else-if="note && !loading && !pending" class="diff-empty">{{ note }}</div>
+    <div v-else-if="showPreview && !loading && !pending" class="binary-preview">
       <template v-if="previewUrl && previewKind !== 'other' && !previewFailed">
         <div v-if="previewKind === 'image'" class="bp-stage">
           <img
@@ -523,12 +565,13 @@ defineExpose({ nextChange, prevChange })
       <div v-else-if="previewFailed" class="diff-empty">无法显示该文件预览</div>
       <div v-else class="diff-empty">{{ previewUrl ? '暂不支持预览该类型的二进制文件' : '二进制文件' }}</div>
     </div>
-    <div v-else-if="!hunks.length" class="diff-empty">没有可显示的差异</div>
-    <div v-else class="v-content" :style="contentStyle">
+    <div v-else-if="!loading && !pending && !hunks.length" class="diff-empty">没有可显示的差异</div>
+    <div v-else-if="hunks.length" class="v-content" :style="contentStyle">
       <template v-for="r in visibleRows" :key="r.key">
         <div
           v-if="r.kind === 'hunk'"
           class="hunk-head v-row"
+          :class="{ 'hunk-cur': r.hunkIndex === activeHunkIndex }"
           :style="{ transform: `translateY(${r.y}px)`, height: r.h + 'px' }"
         >
           <span class="hh-text">{{ r.header }}</span>
@@ -577,10 +620,12 @@ defineExpose({ nextChange, prevChange })
 
 <style scoped>
 .diff-body {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   container-type: inline-size;
   font-family: var(--mono);
   font-size: 13.5px;
@@ -591,6 +636,78 @@ defineExpose({ nextChange, prevChange })
   padding-bottom: 28px;
   background: var(--bg);
   tab-size: 2;
+}
+
+.diff-progress {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-bottom: -2px;
+  overflow: hidden;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.diff-progress span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  background: var(--blue);
+  opacity: 0.72;
+  transform: translateX(-110%);
+  animation: diffIndet 1.05s linear infinite;
+}
+
+@keyframes diffIndet {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.diff-body.is-loading .v-content {
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
+}
+
+.diff-skeleton {
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--font);
+}
+
+.ds-row {
+  height: 12px;
+  border-radius: 4px;
+  background: var(--soft);
+  opacity: 0.55;
+  animation: dsPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes dsPulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diff-progress span,
+  .ds-row {
+    animation: none;
+  }
+  .diff-progress span {
+    transform: translateX(28%);
+  }
 }
 
 .v-content {
@@ -653,6 +770,13 @@ defineExpose({ nextChange, prevChange })
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.hunk-head.hunk-cur {
+  background: color-mix(in srgb, var(--blue) 8%, var(--diff-hunk-bg));
+  color: var(--ink-2);
+  box-shadow: inset 3px 0 0 rgba(var(--blue-rgb), 0.7);
 }
 
 .hh-text {
