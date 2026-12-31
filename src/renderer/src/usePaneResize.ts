@@ -27,6 +27,8 @@ export function usePaneResize(paneEl: Ref<HTMLElement | null>, storageKey: strin
   let startW = 0
   let dragW: number | null = null
   let captureEl: HTMLElement | null = null
+  let rafId = 0
+  let pendingX = 0
 
   const maxAllowed = computed(() => Math.max(opts.min, Math.min(opts.max, winW.value - opts.reserve)))
   const widthPx = computed(() =>
@@ -70,17 +72,35 @@ export function usePaneResize(paneEl: Ref<HTMLElement | null>, storageKey: strin
     window.addEventListener('pointercancel', onPointerUp)
   }
 
-  function onPointerMove(e: PointerEvent): void {
+  function applyDrag(): void {
+    rafId = 0
     if (!resizing.value) return
-    const next = Math.round(Math.min(maxAllowed.value, Math.max(opts.min, startW + e.clientX - startX)))
+    const next = Math.round(Math.min(maxAllowed.value, Math.max(opts.min, startW + pendingX - startX)))
     dragW = next
-    // 拖拽中直接写 DOM 宽度，避免每帧触发整个视图重新渲染
+    // 拖拽中直接写 DOM 宽度，按帧合并，避免触发响应式重渲染
     const el = paneEl.value
     if (el) el.style.width = `${next}px`
   }
 
+  function onPointerMove(e: PointerEvent): void {
+    if (!resizing.value) return
+    pendingX = e.clientX
+    if (!rafId) rafId = window.requestAnimationFrame(applyDrag)
+  }
+
   function onPointerUp(e?: PointerEvent): void {
     if (!resizing.value) return
+    if (rafId) {
+      window.cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+    if (e?.type === 'pointerup') {
+      pendingX = e.clientX
+      const next = Math.round(Math.min(maxAllowed.value, Math.max(opts.min, startW + pendingX - startX)))
+      dragW = next
+      const el = paneEl.value
+      if (el) el.style.width = `${next}px`
+    }
     resizing.value = false
     if (dragW != null) {
       saved.value = dragW

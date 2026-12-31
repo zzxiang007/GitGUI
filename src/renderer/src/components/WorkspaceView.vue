@@ -27,7 +27,8 @@ import {
   applyHunk,
   setCommitType,
   prefetchDiff,
-  cancelPrefetch
+  cancelPrefetch,
+  isModalOpen
 } from '../store'
 import { usePaneResize } from '../usePaneResize'
 import { COMMIT_TYPES } from '../commitTypes'
@@ -37,6 +38,7 @@ import DiffToolbar from './DiffToolbar.vue'
 import FileIcon from './FileIcon.vue'
 
 const titleEl = ref<HTMLInputElement | null>(null)
+const filterEl = ref<HTMLInputElement | null>(null)
 const fileScrollEl = ref<HTMLElement | null>(null)
 const listPaneEl = ref<HTMLElement | null>(null)
 
@@ -153,33 +155,100 @@ function isTyping(e: KeyboardEvent): boolean {
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
 }
 
+function focusFilter(): void {
+  filterEl.value?.focus()
+  filterEl.value?.select()
+}
+
+function clearFilter(): void {
+  if (state.fileFilter) state.fileFilter = ''
+  else filterEl.value?.blur()
+}
+
+function pageStep(): number {
+  const h = fileScrollEl.value?.clientHeight ?? 400
+  return Math.max(1, Math.floor(h / 34) - 1)
+}
+
+function onFilterEsc(e: KeyboardEvent): void {
+  e.preventDefault()
+  e.stopPropagation()
+  if (state.fileFilter) {
+    state.fileFilter = ''
+    filterEl.value?.select()
+  } else {
+    filterEl.value?.blur()
+  }
+}
+
 function onWinKey(e: KeyboardEvent): void {
   if (state.view !== 'changes' || !state.status) return
-  if (state.commitTypeMenu || state.cloneModal || state.conflictPayload || state.folderPickerTarget) return
-  if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.key === 'ArrowDown') {
+  if (state.commitTypeMenu || state.repoMenu || state.branchMenu || state.moreMenu || state.ctxMenu || state.fileCtxMenu || isModalOpen()) return
+  if (e.ctrlKey || e.metaKey) {
+    if (!e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      focusFilter()
+    }
+    return
+  }
+  if (e.altKey) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      diffRef.value?.nextChange()
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      diffRef.value?.prevChange()
+    }
+    return
+  }
+  if (isTyping(e)) return
+  const target = e.target as HTMLElement | null
+  const onControl = !!target?.closest('button, select, a, [role="button"]')
+  const key = e.key
+  if (key === 'ArrowDown' || key === 'j') {
     e.preventDefault()
     moveActive(1)
-  } else if (e.key === 'ArrowUp') {
+  } else if (key === 'ArrowUp' || key === 'k') {
     e.preventDefault()
     moveActive(-1)
-  } else if (e.key === ' ') {
+  } else if (key === 'PageDown') {
+    e.preventDefault()
+    moveActive(pageStep())
+  } else if (key === 'PageUp') {
+    e.preventDefault()
+    moveActive(-pageStep())
+  } else if (key === 'Home') {
+    e.preventDefault()
+    moveActive(-visibleRows.value.length)
+  } else if (key === 'End') {
+    e.preventDefault()
+    moveActive(visibleRows.value.length)
+  } else if (key === ' ') {
+    if (onControl) return
     e.preventDefault()
     void toggleStageSelection()
+  } else if (key === 'Enter') {
+    if (onControl) return
+    e.preventDefault()
+    void openInEditor()
+  } else if (key === 'Escape') {
+    if (state.fileFilter) {
+      e.preventDefault()
+      state.fileFilter = ''
+    }
   }
 }
 
 onMounted(() => window.addEventListener('keydown', onWinKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onWinKey))
 
-watch(
-  () => state.activeKey,
-  () => {
-    void nextTick(() => {
-      fileScrollEl.value?.querySelector('.file-row.active')?.scrollIntoView({ block: 'nearest' })
-    })
-  }
-)
+function scrollActiveIntoView(): void {
+  void nextTick(() => {
+    fileScrollEl.value?.querySelector('.file-row.active')?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+watch([() => state.activeKey, () => state.fileFilter, () => visibleRows.value.length], scrollActiveIntoView)
 
 function onKey(e: KeyboardEvent, fromTextarea: boolean): void {
   if (e.isComposing) return
@@ -233,13 +302,20 @@ async function openInEditor(): Promise<void> {
       <div class="list-toolbar">
         <div class="search-wrap">
           <Icon name="search" :size="14" class="search-ico" />
-          <input v-model="state.fileFilter" class="search-input" placeholder="筛选文件" spellcheck="false" />
+          <input
+            ref="filterEl"
+            v-model="state.fileFilter"
+            class="search-input"
+            placeholder="筛选文件（Ctrl+F）"
+            spellcheck="false"
+            @keydown.esc="onFilterEsc"
+          />
           <button v-if="state.fileFilter" class="search-clear" title="清除" @click="state.fileFilter = ''">
             <Icon name="x" :size="12" />
           </button>
         </div>
       </div>
-      <div ref="fileScrollEl" class="file-scroll">
+      <div ref="fileScrollEl" class="file-scroll" tabindex="-1" aria-label="变更文件列表">
         <template v-if="visibleRows.length">
           <template v-if="visibleStaged.length">
             <div class="group-head">
@@ -251,9 +327,9 @@ async function openInEditor(): Promise<void> {
               :key="r.key"
               class="file-row"
               :class="{ sel: selectedSet.has(r.key), active: state.activeKey === r.key }"
-              :title="r.staged ? '双击或按空格取消暂存' : '双击或按空格暂存'"
+              :title="'双击或按 Enter 打开编辑器 · 空格' + (r.staged ? '取消暂存' : '暂存')"
               @click="activateRow(r.key, $event)"
-              @dblclick="toggleStageKey(r.key)"
+              @dblclick="openInEditor"
               @contextmenu.prevent="openCtxMenu($event, r.key)"
               @mouseenter="prefetchDiff(r)"
               @mouseleave="cancelPrefetch()"
@@ -280,9 +356,9 @@ async function openInEditor(): Promise<void> {
               :key="r.key"
               class="file-row"
               :class="{ sel: selectedSet.has(r.key), active: state.activeKey === r.key }"
-              :title="r.staged ? '双击或按空格取消暂存' : '双击或按空格暂存'"
+              :title="'双击或按 Enter 打开编辑器 · 空格' + (r.staged ? '取消暂存' : '暂存')"
               @click="activateRow(r.key, $event)"
-              @dblclick="toggleStageKey(r.key)"
+              @dblclick="openInEditor"
               @contextmenu.prevent="openCtxMenu($event, r.key)"
               @mouseenter="prefetchDiff(r)"
               @mouseleave="cancelPrefetch()"
@@ -438,8 +514,8 @@ async function openInEditor(): Promise<void> {
           @open="openInEditor"
         >
           <span class="f-count">
-            <span v-if="state.diffAdditions" class="add">+{{ state.diffAdditions }}</span>
-            <span v-if="state.diffDeletions" class="del">−{{ state.diffDeletions }}</span>
+            <span class="add" :class="{ zero: !state.diffAdditions }">+{{ state.diffAdditions }}</span>
+            <span class="del" :class="{ zero: !state.diffDeletions }">−{{ state.diffDeletions }}</span>
           </span>
           <template #actions>
             <button
@@ -459,6 +535,7 @@ async function openInEditor(): Promise<void> {
           :preview-source="{ path: activeRow.path, staged: activeRow.staged, untracked: activeRow.untracked }"
           :note="state.diffNote"
           :loading="state.diffLoading"
+          :pending="state.diffPending"
           :staged="activeRow.staged"
           :can-hunk="!activeRow.untracked && activeRow.file.status !== 'U'"
           :busy="state.hunkBusy || state.busy"
@@ -591,6 +668,7 @@ async function openInEditor(): Promise<void> {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 0 8px 12px;
   min-height: 0;
 }

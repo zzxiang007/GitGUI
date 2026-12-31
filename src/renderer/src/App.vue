@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as s from './store'
 import { state } from './store'
 import Icon from './components/Icon.vue'
@@ -19,14 +19,168 @@ import AboutModal from './components/AboutModal.vue'
 
 const root = ref<HTMLElement | null>(null)
 const windowFocused = ref(true)
-const aboutOpen = ref(false)
 
 function openAbout(): void {
   state.repoMenu = false
   state.branchMenu = false
   state.moreMenu = false
-  aboutOpen.value = true
+  state.aboutOpen = true
 }
+
+const modalKey = computed(() => {
+  if (state.confirmReq) return 'confirm'
+  if (state.conflictPayload) return 'conflict'
+  if (state.fileCompare) return 'fileCompare'
+  if (state.compare) return 'compare'
+  if (state.statsOpen) return 'stats'
+  if (state.folderPickerTarget) return 'folder'
+  if (state.cloneModal) return 'clone'
+  if (state.aboutOpen) return 'about'
+  if (state.shortcutsOpen) return 'shortcuts'
+  return ''
+})
+
+let modalPrevFocus: HTMLElement | null = null
+
+function topDialog(): HTMLElement | null {
+  const overlays = Array.from(document.querySelectorAll<HTMLElement>('.overlay'))
+  const ov = overlays[overlays.length - 1]
+  if (!ov) return null
+  return ov.querySelector<HTMLElement>('[role="dialog"], .dialog') ?? (ov.firstElementChild as HTMLElement | null)
+}
+
+function modalFocusables(el: HTMLElement): HTMLElement[] {
+  return Array.from(
+    el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((x) => x.offsetParent !== null)
+}
+
+function focusModalPrimary(): void {
+  const dialog = topDialog()
+  if (!dialog) return
+  const active = document.activeElement as HTMLElement | null
+  if (active && active !== document.body && dialog.contains(active)) return
+  const primary = dialog.querySelector<HTMLElement>('.btn-primary:not([disabled]), .cm-btn.primary:not([disabled])')
+  if (primary) {
+    primary.focus({ preventScroll: true })
+    return
+  }
+  const input = dialog.querySelector<HTMLElement>('input:not([disabled]):not([type="search"]), textarea:not([disabled])')
+  if (input) {
+    input.focus({ preventScroll: true })
+    return
+  }
+  const ghost = dialog.querySelector<HTMLElement>('.btn-ghost:not([disabled]), .cm-btn.ghost:not([disabled])')
+  if (ghost) {
+    ghost.focus({ preventScroll: true })
+    return
+  }
+  modalFocusables(dialog)[0]?.focus({ preventScroll: true })
+}
+
+watch(modalKey, (val, old) => {
+  if (!val && old) {
+    const prev = modalPrevFocus
+    modalPrevFocus = null
+    if (prev && prev.isConnected) prev.focus({ preventScroll: true })
+    return
+  }
+  if (!val) return
+  if (!old) modalPrevFocus = document.activeElement as HTMLElement | null
+  void nextTick(focusModalPrimary)
+})
+
+function onTrapKey(e: KeyboardEvent): void {
+  if (!modalKey.value) return
+  if (e.key === 'Escape' && state.shortcutsOpen) {
+    e.preventDefault()
+    state.shortcutsOpen = false
+    return
+  }
+  if (e.key !== 'Tab') return
+  const dialog = topDialog()
+  if (!dialog) return
+  const items = modalFocusables(dialog)
+  if (!items.length) {
+    e.preventDefault()
+    return
+  }
+  const first = items[0]
+  const last = items[items.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  if (e.shiftKey) {
+    if (!active || active === first || !dialog.contains(active)) {
+      e.preventDefault()
+      last.focus()
+    }
+  } else if (!active || active === last || !dialog.contains(active)) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+function onAnyScroll(): void {
+  s.noteUserScroll()
+}
+
+function onCtxKey(e: KeyboardEvent): void {
+  const menu = e.currentTarget as HTMLElement | null
+  if (!menu) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    state.ctxMenu = null
+    state.fileCtxMenu = null
+    return
+  }
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('.menu-item:not(:disabled)'))
+  if (!items.length) return
+  const idx = items.indexOf(document.activeElement as HTMLElement)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    items[(idx + 1) % items.length].focus()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    items[(idx - 1 + items.length) % items.length].focus()
+  } else if (e.key === 'Home') {
+    e.preventDefault()
+    items[0].focus()
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    items[items.length - 1].focus()
+  } else if (e.key === 'Tab') {
+    state.ctxMenu = null
+    state.fileCtxMenu = null
+  }
+}
+
+let ctxPrevFocus: HTMLElement | null = null
+watch(
+  () => [state.ctxMenu, state.fileCtxMenu] as const,
+  ([a, b], [prevA, prevB]) => {
+    const open = !!a || !!b
+    const wasOpen = !!prevA || !!prevB
+    if (open && !wasOpen) {
+      const active = document.activeElement
+      ctxPrevFocus = active instanceof HTMLElement && active !== document.body ? active : null
+    }
+    if (!open) {
+      if (wasOpen) {
+        const prev = ctxPrevFocus
+        ctxPrevFocus = null
+        if (prev && prev.isConnected) prev.focus({ preventScroll: true })
+      }
+      return
+    }
+    void nextTick(() => {
+      const menus = document.querySelectorAll<HTMLElement>('.ctx-menu')
+      const menu = menus[menus.length - 1]
+      menu?.querySelector<HTMLElement>('.menu-item:not(:disabled)')?.focus({ preventScroll: true })
+    })
+  }
+)
 
 const toastExpanded = ref(false)
 watch(
@@ -213,8 +367,15 @@ function revealFileCtx(): void {
 }
 
 function onKey(e: KeyboardEvent): void {
+  if (state.shortcutsOpen) {
+    if (e.key === 'Escape' || e.key === '?') {
+      e.preventDefault()
+      state.shortcutsOpen = false
+    }
+    return
+  }
   if (state.confirmReq) return
-  if (aboutOpen.value) return
+  if (state.aboutOpen) return
   if (state.compare) {
     if (e.key === 'Escape') s.closeCompare()
     return
@@ -232,6 +393,17 @@ function onKey(e: KeyboardEvent): void {
     return
   }
   if (state.conflictPayload) return
+  if (state.cloneModal) {
+    if (e.key === 'Escape') state.cloneModal = false
+    return
+  }
+  const target = e.target as HTMLElement | null
+  const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
+    e.preventDefault()
+    state.shortcutsOpen = true
+    return
+  }
   if (e.ctrlKey && !e.altKey) {
     const k = e.key.toLowerCase()
     if (!e.shiftKey && (k === '1' || k === '2' || k === '3')) {
@@ -242,8 +414,6 @@ function onKey(e: KeyboardEvent): void {
       return
     }
     if (e.key === 'Enter' && !e.shiftKey) {
-      const t = e.target as HTMLElement | null
-      const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
       if (!typing && state.status && state.view === 'changes') {
         e.preventDefault()
         void s.doCommit()
@@ -273,7 +443,6 @@ function onKey(e: KeyboardEvent): void {
     state.ctxMenu = null
     state.fileCtxMenu = null
     state.commitTypeMenu = false
-    state.cloneModal = false
   }
 }
 
@@ -296,6 +465,8 @@ onMounted(async () => {
   await s.boot()
   s.startAutoFetch()
   window.addEventListener('keydown', onKey)
+  window.addEventListener('keydown', onTrapKey, true)
+  window.addEventListener('scroll', onAnyScroll, true)
   document.addEventListener('mousedown', onDocMouseDown)
   window.addEventListener('focus', onWindowFocus)
   window.addEventListener('blur', onWinBlur)
@@ -318,6 +489,8 @@ onBeforeUnmount(() => {
   s.stopAutoFetch()
   if (viewEnterTimer !== undefined) window.clearTimeout(viewEnterTimer)
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('keydown', onTrapKey, true)
+  window.removeEventListener('scroll', onAnyScroll, true)
   document.removeEventListener('mousedown', onDocMouseDown)
   window.removeEventListener('focus', onWindowFocus)
   window.removeEventListener('blur', onWinBlur)
@@ -511,7 +684,7 @@ onBeforeUnmount(() => {
       </main>
     </template>
 
-    <AboutModal v-if="aboutOpen" @close="aboutOpen = false" />
+    <AboutModal v-if="state.aboutOpen" @close="state.aboutOpen = false" />
     <CloneModal v-if="state.cloneModal" />
     <FolderPickerModal v-if="state.folderPickerTarget" />
     <ConflictModal v-if="state.conflictPayload" />
@@ -520,10 +693,64 @@ onBeforeUnmount(() => {
     <ConfirmModal v-if="state.confirmReq" />
     <StatsView v-if="state.statsOpen" />
 
+    <div v-if="state.shortcutsOpen" class="overlay short-overlay" @mousedown.self="state.shortcutsOpen = false">
+      <div class="dialog short-dialog" role="dialog" aria-modal="true" aria-label="快捷键">
+        <div class="short-head">
+          <div class="dialog-title">快捷键</div>
+          <button class="icon-btn" type="button" title="关闭" aria-label="关闭" @click="state.shortcutsOpen = false">
+            <Icon name="x" :size="15" />
+          </button>
+        </div>
+        <div class="short-grid">
+          <section class="short-sec">
+            <h4>变更</h4>
+            <div class="short-row"><span>选择文件</span><kbd>↑</kbd><kbd>↓</kbd><kbd>j</kbd><kbd>k</kbd></div>
+            <div class="short-row"><span>翻页 / 首尾</span><kbd>PageUp</kbd><kbd>PageDown</kbd><kbd>Home</kbd><kbd>End</kbd></div>
+            <div class="short-row"><span>暂存 / 取消暂存</span><kbd>Space</kbd></div>
+            <div class="short-row"><span>打开编辑器</span><kbd>Enter</kbd></div>
+            <div class="short-row"><span>筛选文件</span><kbd>Ctrl</kbd><kbd>F</kbd></div>
+            <div class="short-row"><span>上一处 / 下一处改动</span><kbd>Alt</kbd><kbd>↑</kbd><kbd>↓</kbd></div>
+            <div class="short-row"><span>提交</span><kbd>Ctrl</kbd><kbd>Enter</kbd></div>
+          </section>
+          <section class="short-sec">
+            <h4>历史</h4>
+            <div class="short-row"><span>选择提交</span><kbd>↑</kbd><kbd>↓</kbd><kbd>j</kbd><kbd>k</kbd></div>
+            <div class="short-row"><span>翻页 / 首尾</span><kbd>PageUp</kbd><kbd>PageDown</kbd><kbd>Home</kbd><kbd>End</kbd></div>
+            <div class="short-row"><span>筛选提交</span><kbd>Ctrl</kbd><kbd>F</kbd></div>
+            <div class="short-row"><span>打开当前文件</span><kbd>Enter</kbd></div>
+            <div class="short-row"><span>改动导航</span><kbd>Alt</kbd><kbd>↑</kbd><kbd>↓</kbd></div>
+            <h4 class="short-gap">文件</h4>
+            <div class="short-row"><span>选择文件</span><kbd>↑</kbd><kbd>↓</kbd><kbd>j</kbd><kbd>k</kbd></div>
+            <div class="short-row"><span>翻页 / 首尾</span><kbd>PageUp</kbd><kbd>PageDown</kbd><kbd>Home</kbd><kbd>End</kbd></div>
+            <div class="short-row"><span>打开编辑器</span><kbd>Enter</kbd></div>
+            <div class="short-row"><span>搜索文件</span><kbd>Ctrl</kbd><kbd>F</kbd></div>
+            <div class="short-row"><span>清空搜索</span><kbd>Esc</kbd></div>
+          </section>
+          <section class="short-sec short-wide">
+            <h4>全局与弹窗</h4>
+            <div class="short-row"><span>切换变更 / 历史 / 文件</span><kbd>Ctrl</kbd><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></div>
+            <div class="short-row"><span>刷新当前仓库</span><kbd>F5</kbd></div>
+            <div class="short-row"><span>打开 / 克隆仓库</span><kbd>Ctrl</kbd><kbd>O</kbd><span class="short-or">/</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd></div>
+            <div class="short-row"><span>清筛选、关闭弹窗或菜单</span><kbd>Esc</kbd></div>
+            <div class="short-row"><span>弹窗内切换焦点</span><kbd>Tab</kbd><kbd>Shift</kbd><kbd>Tab</kbd></div>
+            <div class="short-row"><span>打开快捷键面板</span><kbd>?</kbd></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="state.ctxMenu || state.fileCtxMenu"
+      class="ctx-backdrop"
+      @mousedown="state.ctxMenu = null; state.fileCtxMenu = null"
+      @contextmenu.prevent="state.ctxMenu = null; state.fileCtxMenu = null"
+    ></div>
+
     <div
       v-if="state.ctxMenu"
       class="popover ctx-menu"
       :style="{ left: state.ctxMenu.x + 'px', top: state.ctxMenu.y + 'px' }"
+      @keydown="onCtxKey"
     >
       <button v-if="ctxUnstaged.length" class="menu-item" @click="s.stagePaths(ctxUnstaged)">
         暂存{{ ctxUnstaged.length > 1 ? ` ${ctxUnstaged.length} 个文件` : '' }}
@@ -555,6 +782,7 @@ onBeforeUnmount(() => {
       v-if="state.fileCtxMenu"
       class="popover ctx-menu"
       :style="{ left: state.fileCtxMenu.x + 'px', top: state.fileCtxMenu.y + 'px' }"
+      @keydown="onCtxKey"
     >
       <button class="menu-item" @click="compareFileCtxWithBranch">与分支对比</button>
       <div class="menu-sep"></div>
@@ -595,3 +823,96 @@ onBeforeUnmount(() => {
     </Transition>
   </div>
 </template>
+<style scoped>
+.short-overlay {
+  z-index: 80;
+}
+
+.short-dialog {
+  width: min(760px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.16);
+}
+
+.short-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: none;
+}
+
+.short-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 24px;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.short-sec {
+  min-width: 0;
+}
+
+.short-sec.short-wide {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 16px;
+}
+
+.short-sec h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.short-sec h4.short-gap {
+  margin-top: 16px;
+}
+
+.short-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.short-row > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.short-row kbd {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.short-or {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+</style>

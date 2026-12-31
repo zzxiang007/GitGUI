@@ -15,7 +15,8 @@ import {
   toast,
   errText,
   openFileCtxMenu,
-  clearFileHistory
+  clearFileHistory,
+  isModalOpen
 } from '../store'
 import { usePaneResize } from '../usePaneResize'
 import Icon from './Icon.vue'
@@ -279,7 +280,7 @@ const detailFileRows = computed(() =>
   })
 )
 
-const NAV_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End'])
+const NAV_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End', 'j', 'k'])
 
 function onCommitClick(hash: string): void {
   commitListEl.value?.focus({ preventScroll: true })
@@ -293,8 +294,8 @@ function handleCommitNav(key: string): boolean {
   const base = cur < 0 ? 0 : cur
   const page = Math.max(1, Math.floor((commitListEl.value?.clientHeight ?? ROW_H * 10) / ROW_H) - 1)
   let next = base
-  if (key === 'ArrowDown') next = cur < 0 ? 0 : cur + 1
-  else if (key === 'ArrowUp') next = cur < 0 ? 0 : cur - 1
+  if (key === 'ArrowDown' || key === 'j') next = cur < 0 ? 0 : cur + 1
+  else if (key === 'ArrowUp' || key === 'k') next = cur < 0 ? 0 : cur - 1
   else if (key === 'PageDown') next = cur + page
   else if (key === 'PageUp') next = cur - page
   else if (key === 'Home') next = 0
@@ -331,7 +332,7 @@ function onSearchKey(e: KeyboardEvent): void {
 
 function onWinKey(e: KeyboardEvent): void {
   if (state.view !== 'history') return
-  if (state.confirmReq || state.statsOpen || state.folderPickerTarget || state.conflictPayload || state.cloneModal) return
+  if (state.repoMenu || state.branchMenu || state.moreMenu || state.ctxMenu || state.fileCtxMenu || isModalOpen()) return
   const t = e.target as HTMLElement | null
   const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
@@ -339,8 +340,34 @@ function onWinKey(e: KeyboardEvent): void {
     focusFilter()
     return
   }
-  if (e.ctrlKey || e.metaKey || e.altKey) return
-  if (!NAV_KEYS.has(e.key) || typing) return
+  if (e.ctrlKey || e.metaKey) return
+  if (e.altKey) {
+    if (typing) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      detailDiffRef.value?.nextChange()
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      detailDiffRef.value?.prevChange()
+    }
+    return
+  }
+  if (typing) return
+  if (e.key === 'Escape') {
+    if (state.commitFilter) {
+      e.preventDefault()
+      state.commitFilter = ''
+    }
+    return
+  }
+  const onControl = !!t?.closest('button, select, a, [role="button"]')
+  if (e.key === 'Enter') {
+    if (onControl || t?.closest('.cd-file-list')) return
+    e.preventDefault()
+    void openDetailFile()
+    return
+  }
+  if (!NAV_KEYS.has(e.key) || onControl) return
   if (t?.closest('.cd-file-list')) return
   if (handleCommitNav(e.key)) e.preventDefault()
 }
@@ -356,10 +383,24 @@ function onFileContextMenu(e: MouseEvent, path: string): void {
 }
 
 function onFileKey(e: KeyboardEvent): void {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    e.stopPropagation()
+    void openDetailFile()
+    return
+  }
+  if (!NAV_KEYS.has(e.key)) return
   e.preventDefault()
   e.stopPropagation()
-  moveDetailFile(e.key === 'ArrowDown' ? 1 : -1)
+  let delta = 0
+  const page = Math.max(1, Math.floor((fileListEl.value?.clientHeight ?? 300) / 30) - 1)
+  if (e.key === 'ArrowDown' || e.key === 'j') delta = 1
+  else if (e.key === 'ArrowUp' || e.key === 'k') delta = -1
+  else if (e.key === 'PageDown') delta = page
+  else if (e.key === 'PageUp') delta = -page
+  else if (e.key === 'Home') delta = -visibleDetailFiles.value.length
+  else if (e.key === 'End') delta = visibleDetailFiles.value.length
+  if (delta) moveDetailFile(delta)
 }
 
 async function copyHash(): Promise<void> {
@@ -399,22 +440,21 @@ onBeforeUnmount(() => {
   listRO?.disconnect()
 })
 
-watch(
-  () => state.selectedCommit,
-  () => {
-    void nextTick(() => {
-      const el = commitListEl.value
-      const hash = state.selectedCommit
-      if (!el || !hash) return
-      const y = rowYByHash.value.get(hash)
-      if (y === undefined) return
-      const top = el.scrollTop
-      const bottom = top + el.clientHeight
-      if (y < top) el.scrollTop = y
-      else if (y + ROW_H > bottom) el.scrollTop = y + ROW_H - el.clientHeight
-    })
-  }
-)
+function ensureSelectedCommitVisible(): void {
+  void nextTick(() => {
+    const el = commitListEl.value
+    const hash = state.selectedCommit
+    if (!el || !hash) return
+    const y = rowYByHash.value.get(hash)
+    if (y === undefined) return
+    const top = el.scrollTop
+    const bottom = top + el.clientHeight
+    if (y < top) el.scrollTop = y
+    else if (y + ROW_H > bottom) el.scrollTop = y + ROW_H - el.clientHeight
+  })
+}
+
+watch(() => state.selectedCommit, ensureSelectedCommitVisible)
 
 // 列表内容变短（筛选/刷新）时同步被浏览器收紧的滚动位置
 watch(
@@ -436,13 +476,15 @@ watch(
 
 watch(
   () => state.commitFilter,
-  () => {
+  (v) => {
     window.clearTimeout(filterTimer)
     filterTimer = window.setTimeout(() => {
       const list = visibleCommits.value
       if (!list.length) return
       if (!list.some((c) => c.hash === state.selectedCommit)) void selectCommit(list[0].hash)
+      else ensureSelectedCommitVisible()
     }, 140)
+    if (!v) ensureSelectedCommitVisible()
   }
 )
 </script>
@@ -644,7 +686,13 @@ watch(
             <div v-if="state.detail.files.length > 8" class="cd-files-search">
               <div class="search-wrap">
                 <Icon name="search" :size="13" class="search-ico" />
-                <input v-model="state.detailFilter" class="search-input" placeholder="筛选文件" spellcheck="false" />
+                <input
+                  v-model="state.detailFilter"
+                  class="search-input"
+                  placeholder="筛选文件"
+                  spellcheck="false"
+                  @keydown.esc.stop.prevent="state.detailFilter = ''"
+                />
                 <button v-if="state.detailFilter" class="search-clear" title="清除" @click="state.detailFilter = ''">
                   <Icon name="x" :size="12" />
                 </button>
@@ -693,8 +741,8 @@ watch(
               @open="openDetailFile"
             >
               <span v-if="state.detailFile" class="f-count">
-                <span v-if="state.detailDiffAdditions" class="add">+{{ state.detailDiffAdditions }}</span>
-                <span v-if="state.detailDiffDeletions" class="del">−{{ state.detailDiffDeletions }}</span>
+                <span class="add" :class="{ zero: !state.detailDiffAdditions }">+{{ state.detailDiffAdditions }}</span>
+                <span class="del" :class="{ zero: !state.detailDiffDeletions }">−{{ state.detailDiffDeletions }}</span>
               </span>
               <button
                 class="fv-btn"
@@ -722,6 +770,7 @@ watch(
               :preview-source="{ path: state.detailFile, hash: state.detail.hash }"
               :note="state.detailDiffNote"
               :loading="state.detailDiffLoading"
+              :pending="state.detailDiffPending"
               @nav="onDetailDiffNav"
             />
             <div v-else class="cd-empty">
@@ -801,6 +850,7 @@ watch(
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 0 8px 12px;
   min-height: 0;
 }
@@ -1248,6 +1298,7 @@ watch(
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 2px 7px 10px;
 }
 

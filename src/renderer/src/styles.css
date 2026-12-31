@@ -340,6 +340,7 @@ body {
 body.col-resizing,
 body.col-resizing * {
   cursor: col-resize !important;
+  user-select: none !important;
 }
 
 button {
@@ -1450,6 +1451,12 @@ textarea::placeholder {
   z-index: 90;
 }
 
+.ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+}
+
 /* ---------- list panes (shared by changes / history / explorer) ---------- */
 
 .list-pane {
@@ -1584,13 +1591,19 @@ textarea::placeholder {
 .f-count {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   flex: none;
+  min-width: 56px;
   font-family: var(--font);
   font-size: 11.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.f-count .zero {
+  opacity: 0;
 }
 
 .f-count .add,
