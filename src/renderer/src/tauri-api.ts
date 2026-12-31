@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { gitCall } from './gitQueue'
 import type {
   ActionResult,
   BlameData,
@@ -28,6 +29,7 @@ import type {
 } from '@shared/types'
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (cmd.startsWith('git_')) return gitCall<T>(cmd, args)
   try {
     return await invoke<T>(cmd, args)
   } catch (e) {

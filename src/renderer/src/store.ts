@@ -18,6 +18,7 @@ import type {
   UpdateState
 } from '@shared/types'
 import { translateError } from './errors'
+import { cancelLowPriority, runBackground } from './gitQueue'
 
 export interface ToastMsg {
   msg: string
@@ -62,6 +63,7 @@ export const state = reactive({
   diffAdditions: 0,
   diffDeletions: 0,
   diffLoading: false,
+  diffPending: false,
   diffSeq: 0,
   commits: [] as CommitSummary[],
   commitsLoaded: false,
@@ -78,6 +80,7 @@ export const state = reactive({
   detailDiffAdditions: 0,
   detailDiffDeletions: 0,
   detailDiffLoading: false,
+  detailDiffPending: false,
   detailDiffSeq: 0,
   branches: [] as BranchInfo[],
   branchMenu: false,
@@ -122,8 +125,25 @@ export const state = reactive({
   precommitSteps: [] as PrecommitStep[],
   precommitExpanded: false,
   precommitNotice: '',
-  precommitResumePaths: [] as string[]
+  precommitResumePaths: [] as string[],
+  aboutOpen: false,
+  shortcutsOpen: false
 })
+
+/** 任意覆盖层打开时，列表视图不应再响应全局导航快捷键 */
+export function isModalOpen(): boolean {
+  return !!(
+    state.confirmReq ||
+    state.compare ||
+    state.fileCompare ||
+    state.statsOpen ||
+    state.conflictPayload ||
+    state.cloneModal ||
+    state.folderPickerTarget ||
+    state.aboutOpen ||
+    state.shortcutsOpen
+  )
+}
 
 /** 将主题写入根节点，CSS 变量与原生控件配色随 data-theme 切换 */
 export function applyTheme(theme: 'light' | 'dark' = state.theme): void {
@@ -586,17 +606,34 @@ function clearSlowTimer(which: 'diff'): void {
 const workDiffCache = new Map<string, DiffResult>()
 let workDiffGen = 0
 let diffPrefetchTimer: number | undefined
-let diffPrefetchBusy = false
-let workDiffInflight = new Map<string, { gen: number; promise: Promise<DiffResult> }>()
+let workDiffInflight = new Map<string, { gen: number; promise: Promise<DiffResult>; background: boolean }>()
+let scrolling = false
+let scrollQuietTimer: number | undefined
 
-/** 同一文件同一代次的 diff 请求只发一次：预取与点击共享同一个 Promise */
-function fetchWorkDiff(row: FileRow): Promise<DiffResult> {
+export function isScrolling(): boolean {
+  return scrolling
+}
+
+/** 滚轮滚动期间暂停悬停预取并取消后台队列，停止约 110ms 后恢复 */
+export function noteUserScroll(): void {
+  scrolling = true
+  cancelLowPriority()
+  if (scrollQuietTimer !== undefined) window.clearTimeout(scrollQuietTimer)
+  scrollQuietTimer = window.setTimeout(() => {
+    scrollQuietTimer = undefined
+    scrolling = false
+  }, 110)
+}
+
+/** 同一文件同一代次的 diff 请求只发一次；前台点击可越过排队中的后台预取 */
+function fetchWorkDiff(row: FileRow, background = false): Promise<DiffResult> {
   const key = diffKey(row)
   const hit = workDiffInflight.get(key)
-  if (hit && hit.gen === workDiffGen) return hit.promise
+  if (hit && hit.gen === workDiffGen && (hit.background || !background)) return hit.promise
   const gen = workDiffGen
-  const promise = window.api.diffFile(row.path, row.staged, row.untracked)
-  workDiffInflight.set(key, { gen, promise })
+  const request = (): Promise<DiffResult> => window.api.diffFile(row.path, row.staged, row.untracked)
+  const promise = background ? runBackground(request) : request()
+  workDiffInflight.set(key, { gen, promise, background })
   promise
     .catch(() => {})
     .finally(() => {
@@ -646,6 +683,7 @@ export function cancelPrefetch(): void {
     window.clearTimeout(diffPrefetchTimer)
     diffPrefetchTimer = undefined
   }
+  cancelLowPriority()
 }
 
 export function prefetchDiff(row: FileRow): void {
@@ -655,18 +693,18 @@ export function prefetchDiff(row: FileRow): void {
   cancelPrefetch()
   diffPrefetchTimer = window.setTimeout(() => {
     diffPrefetchTimer = undefined
-    if (diffPrefetchBusy || diffBusy || state.busy || !state.status) return
+    if (state.busy || !state.status) return
+    if (isScrolling()) {
+      prefetchDiff(row)
+      return
+    }
     if (workDiffCache.has(key)) return
     const gen = workDiffGen
-    diffPrefetchBusy = true
-    fetchWorkDiff(row)
+    fetchWorkDiff(row, true)
       .then((res) => {
         if (gen === workDiffGen) cachePut(workDiffCache, key, res, 80)
       })
       .catch(() => {})
-      .finally(() => {
-        diffPrefetchBusy = false
-      })
   }, 110)
 }
 
@@ -680,6 +718,7 @@ export function cancelCommitPrefetch(): void {
     commitPrefetchTimer = undefined
   }
   commitPrefetchHash = null
+  cancelLowPriority()
 }
 
 /** 悬停或键盘移动时预热某条提交的详情与首个文件 diff，点击/方向键切换时直接命中缓存 */
@@ -694,15 +733,19 @@ export function prefetchCommit(hash: string): void {
     commitPrefetchTimer = undefined
     commitPrefetchHash = null
     if (state.busy || commitPrefetching.has(hash)) return
+    if (isScrolling()) {
+      prefetchCommit(hash)
+      return
+    }
     commitPrefetching.add(hash)
-    fetchDetail(hash)
+    fetchDetail(hash, true)
       .then((d) => {
         cachePut(detailCache, d.hash, d, 200)
         const first = d.files[0]?.path
         if (!first) return
         const key = d.hash + ':' + first
         if (detailDiffCache.has(key)) return
-        return fetchDetailDiff(d.hash, first).then((res) => cachePut(detailDiffCache, key, res, 120))
+        return fetchDetailDiff(d.hash, first, true).then((res) => cachePut(detailDiffCache, key, res, 120))
       })
       .catch(() => {})
       .finally(() => {
@@ -725,6 +768,7 @@ export function loadDiff(): Promise<void> {
       state.diffAdditions = hit.additions
       state.diffDeletions = hit.deletions
       state.diffLoading = false
+      state.diffPending = false
       return Promise.resolve()
     }
   }
@@ -748,6 +792,7 @@ async function drainDiff(): Promise<void> {
       const waiters = diffWaiters
       diffWaiters = []
       clearSlowTimer('diff')
+      if (seq === state.diffSeq) state.diffLoading = false
       try {
         if (!row) {
           state.diffText = ''
@@ -756,6 +801,7 @@ async function drainDiff(): Promise<void> {
           state.diffAdditions = 0
           state.diffDeletions = 0
           state.diffLoading = false
+          state.diffPending = false
         } else {
           const key = diffKey(row)
           const hit = workDiffCache.get(key)
@@ -767,13 +813,15 @@ async function drainDiff(): Promise<void> {
               state.diffAdditions = hit.additions
               state.diffDeletions = hit.deletions
               state.diffLoading = false
+              state.diffPending = false
             }
           } else {
             const gen = workDiffGen
+            if (seq === state.diffSeq) state.diffPending = true
             diffSlowTimer = window.setTimeout(() => {
               diffSlowTimer = undefined
               if (seq === state.diffSeq) state.diffLoading = true
-            }, 140)
+            }, 120)
             const res = await fetchWorkDiff(row)
             if (gen === workDiffGen) cachePut(workDiffCache, key, res, 80)
             clearSlowTimer('diff')
@@ -784,6 +832,7 @@ async function drainDiff(): Promise<void> {
               state.diffAdditions = res.additions
               state.diffDeletions = res.deletions
               state.diffLoading = false
+              state.diffPending = false
             }
           }
         }
@@ -796,6 +845,7 @@ async function drainDiff(): Promise<void> {
           state.diffAdditions = 0
           state.diffDeletions = 0
           state.diffLoading = false
+          state.diffPending = false
           toast(errText(e), true)
         }
       } finally {
@@ -1344,39 +1394,43 @@ export function setView(v: ViewName): void {
   state.moreMenu = false
   state.ctxMenu = null
   state.commitTypeMenu = false
+  cancelPrefetch()
+  cancelCommitPrefetch()
   if (v === 'history' && !state.commitsLoaded) void loadCommits()
 }
 
 const detailDiffCache = new Map<string, DiffResult>()
 const detailCache = new Map<string, CommitDetail>()
-const detailInflight = new Map<string, Promise<CommitDetail>>()
-const detailDiffInflight = new Map<string, Promise<DiffResult>>()
+const detailInflight = new Map<string, { promise: Promise<CommitDetail>; background: boolean }>()
+const detailDiffInflight = new Map<string, { promise: Promise<DiffResult>; background: boolean }>()
 
-function fetchDetail(hash: string): Promise<CommitDetail> {
-  let p = detailInflight.get(hash)
-  if (!p) {
-    p = window.api.commitDetail(hash)
-    detailInflight.set(hash, p)
-    p.catch(() => {})
-    p.finally(() => {
-      if (detailInflight.get(hash) === p) detailInflight.delete(hash)
+function fetchDetail(hash: string, background = false): Promise<CommitDetail> {
+  const hit = detailInflight.get(hash)
+  if (hit && (hit.background || !background)) return hit.promise
+  const promise = background ? runBackground(() => window.api.commitDetail(hash)) : window.api.commitDetail(hash)
+  detailInflight.set(hash, { promise, background })
+  promise
+    .catch(() => {})
+    .finally(() => {
+      if (detailInflight.get(hash)?.promise === promise) detailInflight.delete(hash)
     })
-  }
-  return p
+  return promise
 }
 
-function fetchDetailDiff(hash: string, filePath: string): Promise<DiffResult> {
+function fetchDetailDiff(hash: string, filePath: string, background = false): Promise<DiffResult> {
   const key = hash + ':' + filePath
-  let p = detailDiffInflight.get(key)
-  if (!p) {
-    p = window.api.commitFileDiff(hash, filePath)
-    detailDiffInflight.set(key, p)
-    p.catch(() => {})
-    p.finally(() => {
-      if (detailDiffInflight.get(key) === p) detailDiffInflight.delete(key)
+  const hit = detailDiffInflight.get(key)
+  if (hit && (hit.background || !background)) return hit.promise
+  const promise = background
+    ? runBackground(() => window.api.commitFileDiff(hash, filePath))
+    : window.api.commitFileDiff(hash, filePath)
+  detailDiffInflight.set(key, { promise, background })
+  promise
+    .catch(() => {})
+    .finally(() => {
+      if (detailDiffInflight.get(key)?.promise === promise) detailDiffInflight.delete(key)
     })
-  }
-  return p
+  return promise
 }
 
 export async function loadCommits(): Promise<void> {
@@ -1519,6 +1573,14 @@ let detailWaiters: (() => void)[] = []
 let ddBusy = false
 let ddAgain = false
 let ddWaiters: (() => void)[] = []
+let ddSlowTimer: number | undefined
+
+function clearDetailDiffSlowTimer(): void {
+  if (ddSlowTimer !== undefined) {
+    window.clearTimeout(ddSlowTimer)
+    ddSlowTimer = undefined
+  }
+}
 
 export function loadDetail(): Promise<void> {
   state.detailSeq++
@@ -1529,14 +1591,7 @@ export function loadDetail(): Promise<void> {
     state.detailLoading = false
     state.detail = cached
     state.detailFile = cached.files[0]?.path ?? null
-    state.detailDiffSeq++
-    state.detailDiffText = ''
-    state.detailDiffBinary = false
-    state.detailDiffNote = ''
-    state.detailDiffAdditions = 0
-    state.detailDiffDeletions = 0
-    state.detailDiffLoading = false
-    if (state.detailFile) void loadDetailDiff()
+    void loadDetailDiff()
     return Promise.resolve()
   }
   return new Promise<void>((resolve) => {
@@ -1558,17 +1613,11 @@ async function drainDetail(): Promise<void> {
       const hash = state.selectedCommit
       const waiters = detailWaiters
       detailWaiters = []
-      state.detailDiffSeq++
-      state.detailDiffLoading = false
-      state.detailDiffText = ''
-      state.detailDiffBinary = false
-      state.detailDiffNote = ''
-      state.detailDiffAdditions = 0
-      state.detailDiffDeletions = 0
       if (!hash) {
         state.detail = null
         state.detailFile = null
         state.detailLoading = false
+        void loadDetailDiff()
       } else {
         const cached = detailCache.get(hash)
         if (cached) {
@@ -1577,7 +1626,7 @@ async function drainDetail(): Promise<void> {
             state.detailLoading = false
             state.detail = cached
             state.detailFile = cached.files[0]?.path ?? null
-            if (state.detailFile) void loadDetailDiff()
+            void loadDetailDiff()
           }
         } else {
           state.detailLoading = true
@@ -1588,13 +1637,15 @@ async function drainDetail(): Promise<void> {
               state.detail = d
               state.detailFile = d.files[0]?.path ?? null
               state.detailLoading = false
-              if (state.detailFile) void loadDetailDiff()
+              void loadDetailDiff()
             }
           } catch (e) {
             if (seq === state.detailSeq) {
+              state.detailSeq++
               state.detail = null
               state.detailFile = null
               state.detailLoading = false
+              void loadDetailDiff()
               toast(errText(e), true)
             }
           }
@@ -1610,6 +1661,7 @@ async function drainDetail(): Promise<void> {
 
 export function loadDetailDiff(): Promise<void> {
   state.detailDiffSeq++
+  clearDetailDiffSlowTimer()
   const d = state.detail
   const p = state.detailFile
   if (!d || !p) {
@@ -1619,6 +1671,7 @@ export function loadDetailDiff(): Promise<void> {
     state.detailDiffAdditions = 0
     state.detailDiffDeletions = 0
     state.detailDiffLoading = false
+    state.detailDiffPending = false
     return Promise.resolve()
   }
   const key = d.hash + ':' + p
@@ -1630,9 +1683,10 @@ export function loadDetailDiff(): Promise<void> {
     state.detailDiffAdditions = hit.additions
     state.detailDiffDeletions = hit.deletions
     state.detailDiffLoading = false
+    state.detailDiffPending = false
     return Promise.resolve()
   }
-  state.detailDiffLoading = true
+  state.detailDiffLoading = false
   return new Promise<void>((resolve) => {
     ddWaiters.push(resolve)
     if (ddBusy) {
@@ -1654,12 +1708,14 @@ async function drainDetailDiff(): Promise<void> {
       const waiters = ddWaiters
       ddWaiters = []
       if (!d || !p) {
+        clearDetailDiffSlowTimer()
         state.detailDiffText = ''
         state.detailDiffBinary = false
         state.detailDiffNote = ''
         state.detailDiffAdditions = 0
         state.detailDiffDeletions = 0
         state.detailDiffLoading = false
+        state.detailDiffPending = false
         for (const w of waiters) w()
         if (!ddAgain) break
         continue
@@ -1667,6 +1723,7 @@ async function drainDetailDiff(): Promise<void> {
       const key = d.hash + ':' + p
       const hit = detailDiffCache.get(key)
       if (hit) {
+        clearDetailDiffSlowTimer()
         if (seq === state.detailDiffSeq) {
           state.detailDiffText = hit.text
           state.detailDiffBinary = hit.binary
@@ -1674,12 +1731,20 @@ async function drainDetailDiff(): Promise<void> {
           state.detailDiffAdditions = hit.additions
           state.detailDiffDeletions = hit.deletions
           state.detailDiffLoading = false
+          state.detailDiffPending = false
         }
         for (const w of waiters) w()
         if (!ddAgain) break
         continue
       }
-      if (seq === state.detailDiffSeq) state.detailDiffLoading = true
+      clearDetailDiffSlowTimer()
+      if (seq === state.detailDiffSeq) {
+        state.detailDiffPending = true
+        ddSlowTimer = window.setTimeout(() => {
+          ddSlowTimer = undefined
+          if (seq === state.detailDiffSeq) state.detailDiffLoading = true
+        }, 120)
+      }
       try {
         const res = await fetchDetailDiff(d.hash, p)
         detailDiffCache.set(key, res)
@@ -1687,6 +1752,7 @@ async function drainDetailDiff(): Promise<void> {
           const oldest = detailDiffCache.keys().next().value
           if (oldest) detailDiffCache.delete(oldest)
         }
+        clearDetailDiffSlowTimer()
         if (seq === state.detailDiffSeq) {
           state.detailDiffText = res.text
           state.detailDiffBinary = res.binary
@@ -1694,8 +1760,10 @@ async function drainDetailDiff(): Promise<void> {
           state.detailDiffAdditions = res.additions
           state.detailDiffDeletions = res.deletions
           state.detailDiffLoading = false
+          state.detailDiffPending = false
         }
       } catch (e) {
+        clearDetailDiffSlowTimer()
         if (seq === state.detailDiffSeq) {
           state.detailDiffText = ''
           state.detailDiffBinary = false
@@ -1703,6 +1771,7 @@ async function drainDetailDiff(): Promise<void> {
           state.detailDiffAdditions = 0
           state.detailDiffDeletions = 0
           state.detailDiffLoading = false
+          state.detailDiffPending = false
           toast(errText(e), true)
         }
       } finally {
