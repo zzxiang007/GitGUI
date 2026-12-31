@@ -52,6 +52,7 @@ GitGUI 是一款面向 Windows 的轻量级 Git 客户端，基于 Tauri 2 + Web
 - 已关联远端的分支在提交前自动拉取；拉取遇到冲突会进入冲突面板并中止本次提交，解决后保留提交说明重新提交即可
 - 按项目脚本依次执行 格式化 → 代码检查 → 类型检查：
   - Node 项目读取根 `package.json` 的 `format` / `format:fix` / `fmt` / `fmt:fix`、`lint`、`typecheck` / `type-check` / `check:type`，根据 lock 文件自动选择 pnpm / yarn / bun / npm
+  - 大型 Vue 项目（源码文件超过 120 个）改用内置快速检查，仅解析暂存文件的 TypeScript 脚本与 Vue 模板，不再运行全项目类型图；小型项目仍执行 `vue-tsc` 类型检查
   - Flutter 项目（存在 `pubspec.yaml`）对暂存 `.dart` 文件执行 `dart format`，再执行 `flutter analyze`
 - 格式化完成后自动重新暂存；任一步失败立即阻断提交，并在提交框内展示步骤与失败输出
 - 项目未定义脚本、命令不可用或超时（格式化 120s / 检查 180s）自动跳过，不阻断提交

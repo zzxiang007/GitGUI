@@ -1168,7 +1168,7 @@ export async function doCommit(): Promise<void> {
       ]
     }
 
-    // 2. 提交前检查：格式化脚本（存在部分暂存文件时跳过以免带入未选改动）、lint、typecheck
+    // 2. 提交前检查：仅针对暂存文件执行格式化、代码检查与语法 / 类型检查，其他文件的问题不阻断提交
     const cur2 = state.status
     if (!cur2 || !cur2.staged.length) {
       state.precommitNotice = '暂存文件已变更，请重新确认后提交'
