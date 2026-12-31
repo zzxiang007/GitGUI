@@ -66,7 +66,7 @@ const pfLineText = computed(() => {
   if (state.commitPhase === 'commit') return '正在提交'
   if (state.precommitNotice) return state.precommitNotice
   if (commitBlockReason.value) return commitBlockReason.value
-  return '提交前自动拉取、格式化与检查'
+  return '提交前自动拉取，仅检查暂存文件'
 })
 
 const commitBtnLabel = computed(() => {
@@ -438,8 +438,8 @@ async function openInEditor(): Promise<void> {
           @open="openInEditor"
         >
           <span class="f-count">
-            <span v-if="activeRow.file.additions" class="add">+{{ activeRow.file.additions }}</span>
-            <span v-if="activeRow.file.deletions" class="del">−{{ activeRow.file.deletions }}</span>
+            <span v-if="state.diffAdditions" class="add">+{{ state.diffAdditions }}</span>
+            <span v-if="state.diffDeletions" class="del">−{{ state.diffDeletions }}</span>
           </span>
           <template #actions>
             <button
@@ -670,6 +670,8 @@ async function openInEditor(): Promise<void> {
   padding: 0 8px;
   border-radius: 6px;
   cursor: default;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
   transition: background 0.1s ease;
 }
 

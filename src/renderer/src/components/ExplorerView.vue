@@ -197,7 +197,7 @@ async function toggleFull(): Promise<void> {
     const res = await window.api.fileAtCommit(c.hash, p)
     if (seq === fullSeq) fullData.value = res
   } catch (e) {
-    if (seq === fullSeq) fullData.value = { text: '', binary: false, note: translateError(errText(e)) }
+    if (seq === fullSeq) fullData.value = { text: '', binary: false, note: translateError(errText(e)), additions: 0, deletions: 0 }
   } finally {
     if (seq === fullSeq) fullLoading.value = false
   }
@@ -347,6 +347,10 @@ async function openExplorerFile(): Promise<void> {
 
 const commitsCache = new Map<string, CommitSummary[]>()
 const diffCache = new Map<string, DiffResult>()
+const commitsInflight = new Map<string, Promise<CommitSummary[]>>()
+const diffInflight = new Map<string, Promise<DiffResult>>()
+let hoverPrefetchTimer: number | undefined
+let hoverPrefetchPath = ''
 
 function cacheSet<T>(map: Map<string, T>, key: string, value: T, limit: number): void {
   map.delete(key)
@@ -355,6 +359,61 @@ function cacheSet<T>(map: Map<string, T>, key: string, value: T, limit: number):
     const oldest = map.keys().next().value
     if (oldest !== undefined) map.delete(oldest)
   }
+}
+
+function fetchFileCommits(path: string): Promise<CommitSummary[]> {
+  const running = commitsInflight.get(path)
+  if (running) return running
+  const promise = window.api.fileCommits(path, 200)
+  commitsInflight.set(path, promise)
+  promise.then(
+    () => commitsInflight.delete(path),
+    () => commitsInflight.delete(path)
+  )
+  return promise
+}
+
+function fetchCommitDiff(hash: string, path: string): Promise<DiffResult> {
+  const key = path + '\0' + hash
+  const hit = diffCache.get(key)
+  if (hit) {
+    diffCache.delete(key)
+    diffCache.set(key, hit)
+    return Promise.resolve(hit)
+  }
+  const running = diffInflight.get(key)
+  if (running) return running
+  const promise = window.api.commitFileDiff(hash, path)
+  diffInflight.set(key, promise)
+  promise.then(
+    () => diffInflight.delete(key),
+    () => diffInflight.delete(key)
+  )
+  return promise
+}
+
+function onRowHover(r: TreeRow): void {
+  if (r.kind !== 'file' || r.path === state.explorerPath) return
+  if (hoverPrefetchTimer !== undefined) window.clearTimeout(hoverPrefetchTimer)
+  hoverPrefetchPath = r.path
+  const path = r.path
+  hoverPrefetchTimer = window.setTimeout(() => {
+    hoverPrefetchTimer = undefined
+    if (hoverPrefetchPath !== path || path === state.explorerPath) return
+    if (commitsCache.has(path)) return
+    const repoKey = currentKey()
+    void fetchFileCommits(path)
+      .then((list) => {
+        if (currentKey() !== repoKey) return
+        cacheSet(commitsCache, path, list, 100)
+        const first = list[0]
+        if (!first) return
+        return fetchCommitDiff(first.hash, path).then((res) => {
+          if (currentKey() === repoKey) cacheSet(diffCache, path + '\0' + first.hash, res, 80)
+        })
+      })
+      .catch(() => {})
+  }, 140)
 }
 
 let filesSeq = 0
@@ -383,6 +442,12 @@ function clearDataForRepo(): void {
   filesError.value = ''
   commitsCache.clear()
   diffCache.clear()
+  commitsInflight.clear()
+  diffInflight.clear()
+  if (hoverPrefetchTimer !== undefined) {
+    window.clearTimeout(hoverPrefetchTimer)
+    hoverPrefetchTimer = undefined
+  }
   blameSeq++
   blame.value = null
   blameError.value = ''
@@ -408,7 +473,7 @@ async function loadCommitDiff(hash: string, path: string): Promise<void> {
   diffBinary.value = false
   diffNote.value = ''
   try {
-    const res = await window.api.commitFileDiff(hash, path)
+    const res = await fetchCommitDiff(hash, path)
     cacheSet(diffCache, key, res, 80)
     if (seq !== diffSeq) return
     diffText.value = res.text
@@ -452,7 +517,7 @@ async function loadFileHistory(path: string): Promise<void> {
   diffPending.value = false
   diffError.value = ''
   try {
-    const list = await window.api.fileCommits(path, 200)
+    const list = await fetchFileCommits(path)
     if (seq !== historySeq) return
     cacheSet(commitsCache, path, list, 100)
     commits.value = list
@@ -512,7 +577,7 @@ async function loadTree(): Promise<void> {
     state.explorerPath = pick
     if (pick) {
       revealAncestors(pick)
-      await loadFileHistory(pick)
+      void loadFileHistory(pick)
     } else {
       historyLoading.value = false
       commits.value = []
@@ -623,6 +688,7 @@ onBeforeUnmount(() => {
             :style="{ paddingLeft: 8 + r.depth * 14 + 'px' }"
             :title="r.path"
             @click="onRowClick(r)"
+            @mouseenter="onRowHover(r)"
             @contextmenu.prevent.stop="onRowContextMenu($event, r)"
           >
             <template v-if="r.kind === 'dir'">
@@ -912,6 +978,8 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   cursor: default;
   min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
   transition: background 0.1s ease;
 }
 
@@ -1031,6 +1099,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-radius: 7px;
   text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
   transition: background 0.1s ease;
 }
 

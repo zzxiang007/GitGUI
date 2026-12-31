@@ -256,6 +256,8 @@ export interface BranchCompare {
   files: CompareFile[]
   /** 无共同祖先时退回两端直接比较 */
   fallback: boolean
+  /** 两分支分叉点；无共同历史时为空 */
+  mergeBase: string
 }
 
 export interface BlameLine {
@@ -290,6 +292,8 @@ export interface DiffResult {
   text: string
   binary: boolean
   note?: string
+  additions: number
+  deletions: number
 }
 
 /** 工作区文件与指定分支版本的对比结果（旧版本=分支，新版本=工作区） */
@@ -363,7 +367,7 @@ export interface GitApi {
   fileAtCommit(hash: string, path: string): Promise<DiffResult>
   blameFile(path: string): Promise<BlameData>
   compareBranches(base: string, head: string): Promise<BranchCompare>
-  compareFileDiff(base: string, head: string, path: string): Promise<DiffResult>
+  compareFileDiff(base: string, head: string, path: string, mergeBase?: string): Promise<DiffResult>
   fileBranchDiff(branch: string, path: string): Promise<FileBranchDiff>
   stats(key?: string): Promise<StatsData>
   reveal(path?: string): Promise<void>

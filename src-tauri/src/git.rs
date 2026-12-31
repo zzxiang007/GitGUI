@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
+use url::Url;
 
 const KNOWN_TYPES: &[&str] = &[
     "feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert",
@@ -56,33 +57,217 @@ fn make_git_args(args: &[&str], literal: bool) -> Vec<String> {
     full
 }
 
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn url_host_port(url: &Url) -> Option<String> {
+    let host = url.host_str()?;
+    match url.port() {
+        Some(port) => Some(format!("{}:{}", host, port)),
+        None => Some(host.to_string()),
+    }
+}
+
+fn credential_fill(repo: &str, url: &Url) -> Option<(String, String)> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url_host_port(url)?;
+    let mut input = format!("protocol={}\nhost={}\n", url.scheme(), host);
+    let path = url.path().trim_start_matches('/');
+    if !path.is_empty() {
+        input.push_str(&format!("path={}\n", path));
+    }
+    if !url.username().is_empty() {
+        input.push_str(&format!("username={}\n", url.username()));
+    }
+    input.push('\n');
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=false", "credential", "fill"]);
+    cmd.current_dir(repo);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GCM_INTERACTIVE", "never");
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    let r = run_process(cmd, Some(input.into_bytes()), Some(10000), Some(64 * 1024));
+    if r.timed_out || r.code != 0 {
+        return None;
+    }
+    let out = String::from_utf8_lossy(&r.stdout);
+    let mut username = None;
+    let mut password = None;
+    for line in out.lines() {
+        if let Some(v) = line.strip_prefix("username=") {
+            username = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("password=") {
+            password = Some(v.to_string());
+        }
+    }
+    match (username, password) {
+        (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => Some((u, p)),
+        _ => None,
+    }
+}
+
+fn default_remote(cwd: &str) -> String {
+    let b = run_git(cwd, &["symbolic-ref", "--short", "HEAD"], GitOpts { timeout_ms: Some(3000), ..Default::default() });
+    let branch = b.out().trim().to_string();
+    if !branch.is_empty() {
+        let key = format!("branch.{}.remote", branch);
+        let r = run_git(cwd, &["config", "--get", &key], GitOpts { timeout_ms: Some(3000), ..Default::default() });
+        let remote = r.out().trim().to_string();
+        if !remote.is_empty() {
+            return remote;
+        }
+    }
+    "origin".into()
+}
+
+fn remote_from_args(cwd: &str, sub: &str, args: &[&str]) -> String {
+    let r = run_git(cwd, &["remote"], GitOpts { timeout_ms: Some(3000), ..Default::default() });
+    let remotes: Vec<String> = r
+        .out()
+        .lines()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut skip_next = false;
+    for tok in args.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if *tok == "--" {
+            continue;
+        }
+        if tok.starts_with('-') {
+            if matches!(
+                *tok,
+                "--repo" | "--receive-pack" | "--exec" | "-o" | "--push-option" | "--recurse-submodules" | "--depth" | "--shallow-since" | "--shallow-exclude" | "--jobs" | "--filter"
+            ) {
+                skip_next = true;
+            }
+            continue;
+        }
+        if remotes.iter().any(|x| x == tok) {
+            return (*tok).to_string();
+        }
+        if sub == "push" {
+            return default_remote(cwd);
+        }
+        return default_remote(cwd);
+    }
+    default_remote(cwd)
+}
+
+/// 远端 URL 被 insteadOf 改写后，把原主机的已存凭据通过子进程环境注入到实际主机，避免反复弹授权窗口
+fn resolve_rewritten_auth(cwd: &str, args: &[&str]) -> Option<(String, String)> {
+    let sub = *args.first()?;
+    if !matches!(sub, "push" | "fetch" | "pull") {
+        return None;
+    }
+    let remote = remote_from_args(cwd, sub, args);
+    if remote.is_empty() {
+        return None;
+    }
+    let original = if sub == "push" {
+        let push_key = format!("remote.{}.pushurl", remote);
+        let r = run_git(cwd, &["config", "--get", &push_key], GitOpts { timeout_ms: Some(3000), ..Default::default() });
+        let v = r.out().trim().to_string();
+        if !v.is_empty() {
+            v
+        } else {
+            let key = format!("remote.{}.url", remote);
+            let r = run_git(cwd, &["config", "--get", &key], GitOpts { timeout_ms: Some(3000), ..Default::default() });
+            let v = r.out().trim().to_string();
+            if v.is_empty() {
+                return None;
+            }
+            v
+        }
+    } else {
+        let key = format!("remote.{}.url", remote);
+        let r = run_git(cwd, &["config", "--get", &key], GitOpts { timeout_ms: Some(3000), ..Default::default() });
+        let v = r.out().trim().to_string();
+        if v.is_empty() {
+            return None;
+        }
+        v
+    };
+    let actual_args: Vec<&str> = if sub == "push" {
+        vec!["remote", "get-url", "--push", &remote]
+    } else {
+        vec!["remote", "get-url", &remote]
+    };
+    let actual_r = run_git(cwd, &actual_args, GitOpts { timeout_ms: Some(3000), ..Default::default() });
+    let actual = actual_r.out().trim().to_string();
+    if actual.is_empty() || actual == original {
+        return None;
+    }
+    let orig_url = Url::parse(&original).ok()?;
+    let act_url = Url::parse(&actual).ok()?;
+    if !matches!(orig_url.scheme(), "http" | "https") || !matches!(act_url.scheme(), "http" | "https") {
+        return None;
+    }
+    let orig_host = url_host_port(&orig_url)?;
+    let act_host = url_host_port(&act_url)?;
+    if orig_host == act_host && orig_url.scheme() == act_url.scheme() {
+        return None;
+    }
+    if credential_fill(cwd, &act_url).is_some() {
+        return None;
+    }
+    let (username, password) = credential_fill(cwd, &orig_url)?;
+    let token = base64_encode(format!("{}:{}", username, password).as_bytes());
+    let base = format!("{}://{}/", act_url.scheme(), act_host);
+    Some((format!("http.{}.extraHeader", base), format!("Authorization: Basic {}", token)))
+}
+
+fn apply_config_env(cmd: &mut Command, key: &str, value: &str) {
+    let count: usize = std::env::var("GIT_CONFIG_COUNT")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    cmd.env("GIT_CONFIG_COUNT", (count + 1).to_string());
+    cmd.env(format!("GIT_CONFIG_KEY_{}", count), key);
+    cmd.env(format!("GIT_CONFIG_VALUE_{}", count), value);
+}
+
 fn git_command(cwd: &str, args: &[&str], literal: bool) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(make_git_args(args, literal));
     cmd.current_dir(cwd);
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    if let Some((key, value)) = resolve_rewritten_auth(cwd, args) {
+        apply_config_env(&mut cmd, &key, &value);
+    }
     cmd
 }
 
-fn is_mutating_git(sub: &str) -> bool {
-    matches!(
-        sub,
-        "add" | "restore" | "rm" | "commit" | "reset" | "clean" | "switch" | "checkout" | "merge" | "pull"
-            | "push" | "fetch" | "stash" | "tag" | "branch" | "clone" | "apply" | "update-index" | "mv"
-    )
-}
-
 pub fn run_git(cwd: &str, args: &[&str], opts: GitOpts) -> GitResult {
-    let dirty = args.first().map(|s| is_mutating_git(s)).unwrap_or(false);
-    if dirty {
-        warm_clear();
-    }
     let cmd = git_command(cwd, args, opts.literal);
     let r = run_process(cmd, opts.input.map(|s| s.as_bytes().to_vec()), opts.timeout_ms, opts.max_bytes);
-    if dirty {
-        warm_clear();
-    }
     GitResult { code: r.code, stdout: r.stdout, stderr: r.stderr, overflow: r.overflow }
 }
 
@@ -251,35 +436,8 @@ fn parse_numstat(out: &str) -> HashMap<String, (i64, i64)> {
     map
 }
 
-fn count_lines(abs_path: &Path) -> i64 {
-    let meta = match fs::metadata(abs_path) {
-        Ok(m) => m,
-        Err(_) => return 0,
-    };
-    if !meta.is_file() || meta.len() == 0 || meta.len() > 1_500_000 {
-        return 0;
-    }
-    let buf = match fs::read(abs_path) {
-        Ok(b) => b,
-        Err(_) => return 0,
-    };
-    if buf.contains(&0) {
-        return 0;
-    }
-    let mut n = 0i64;
-    for b in &buf {
-        if *b == 10 {
-            n += 1;
-        }
-    }
-    if buf.last() != Some(&10) {
-        n += 1;
-    }
-    n
-}
-
 pub fn get_status(repo_path: &str) -> Result<RepoStatus, String> {
-    let (r, pending, ns_r, nu_r) = std::thread::scope(|s| {
+    let (r, pending) = std::thread::scope(|s| {
         let h1 = s.spawn(|| {
             run_git(
                 repo_path,
@@ -288,25 +446,9 @@ pub fn get_status(repo_path: &str) -> Result<RepoStatus, String> {
             )
         });
         let h2 = s.spawn(|| get_pending_state(repo_path));
-        let h3 = s.spawn(|| {
-            run_git(
-                repo_path,
-                &["diff", "--cached", "--numstat", "-z", "--no-renames"],
-                GitOpts { timeout_ms: Some(20000), ..Default::default() },
-            )
-        });
-        let h4 = s.spawn(|| {
-            run_git(
-                repo_path,
-                &["diff", "--numstat", "-z", "--no-renames"],
-                GitOpts { timeout_ms: Some(20000), ..Default::default() },
-            )
-        });
         (
             h1.join().unwrap_or(GitResult { code: -1, stdout: vec![], stderr: "status failed".into(), overflow: false }),
             h2.join().unwrap_or_default(),
-            h3.join().unwrap_or(GitResult { code: -1, stdout: vec![], stderr: String::new(), overflow: false }),
-            h4.join().unwrap_or(GitResult { code: -1, stdout: vec![], stderr: String::new(), overflow: false }),
         )
     });
     if r.code != 0 {
@@ -426,43 +568,6 @@ pub fn get_status(repo_path: &str) -> Result<RepoStatus, String> {
         let short: String = head.chars().take(7).collect();
         branch = if short.is_empty() { "HEAD".into() } else { short };
     }
-    let num_staged = if ns_r.code == 0 { parse_numstat(&ns_r.out()) } else { HashMap::new() };
-    let num_unstaged = if nu_r.code == 0 { parse_numstat(&nu_r.out()) } else { HashMap::new() };
-
-    for f in staged.iter_mut() {
-        if let Some((a, d)) = num_staged.get(&f.path) {
-            f.additions = *a;
-            f.deletions = *d;
-        }
-    }
-    let untracked_idx: Vec<usize> = unstaged
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.status == "?")
-        .map(|(i, _)| i)
-        .collect();
-    if !untracked_idx.is_empty() {
-        let counts: Vec<i64> = std::thread::scope(|s| {
-            let handles: Vec<_> = untracked_idx
-                .iter()
-                .map(|idx| {
-                    let path = unstaged[*idx].path.clone();
-                    let repo = repo_path.to_string();
-                    s.spawn(move || count_lines(&Path::new(&repo).join(&path)))
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or(0)).collect()
-        });
-        for (idx, count) in untracked_idx.into_iter().zip(counts) {
-            unstaged[idx].additions = count;
-        }
-    }
-    for f in unstaged.iter_mut() {
-        if let Some((a, d)) = num_unstaged.get(&f.path) {
-            f.additions = *a;
-            f.deletions = *d;
-        }
-    }
     let name = basename(repo_path);
     Ok(RepoStatus {
         path: repo_path.to_string(),
@@ -516,7 +621,10 @@ fn new_file_diff(repo_path: &str, file_path: &str) -> Result<DiffResult, String>
         n = total
     );
     let body = shown.iter().map(|l| format!("+{}", l)).collect::<Vec<_>>().join("\n");
-    Ok(DiffResult::text(format!("{}{}", header, body)))
+    let mut result = DiffResult::text(format!("{}{}", header, body));
+    result.additions = total as i64;
+    result.deletions = 0;
+    Ok(result)
 }
 
 pub fn diff_file(repo_path: &str, file_path: &str, staged: bool, untracked: bool) -> Result<DiffResult, String> {
@@ -560,122 +668,6 @@ pub fn diff_file(repo_path: &str, file_path: &str, staged: bool, untracked: bool
     Ok(DiffResult::text(out))
 }
 
-// ---------- 预取缓存 ----------
-struct WarmCache {
-    epoch: u64,
-    diffs: VecDeque<(String, DiffResult)>,
-    details: VecDeque<(String, CommitDetail)>,
-    detail_diffs: VecDeque<(String, DiffResult)>,
-}
-
-static WARM: LazyLock<Mutex<WarmCache>> = LazyLock::new(|| {
-    Mutex::new(WarmCache { epoch: 0, diffs: VecDeque::new(), details: VecDeque::new(), detail_diffs: VecDeque::new() })
-});
-
-pub fn warm_clear() {
-    if let Ok(mut cache) = WARM.lock() {
-        cache.epoch = cache.epoch.wrapping_add(1);
-        cache.diffs.clear();
-        cache.details.clear();
-        cache.detail_diffs.clear();
-    }
-}
-
-fn warm_push<T>(deque: &mut VecDeque<(String, T)>, key: String, value: T, limit: usize) {
-    if deque.iter().any(|(k, _)| *k == key) {
-        return;
-    }
-    while deque.len() >= limit {
-        deque.pop_front();
-    }
-    deque.push_back((key, value));
-}
-
-fn warm_take<T>(deque: &mut VecDeque<(String, T)>, key: &str) -> Option<T> {
-    if let Some(pos) = deque.iter().position(|(k, _)| k == key) {
-        deque.remove(pos).map(|(_, v)| v)
-    } else {
-        None
-    }
-}
-
-fn diff_warm_key(repo_path: &str, file_path: &str, staged: bool, untracked: bool) -> String {
-    format!("{}\0{}\0{}{}", repo_path, file_path, if staged { '1' } else { '0' }, if untracked { '1' } else { '0' })
-}
-
-fn warm_diff(repo_path: &str, file_path: &str, staged: bool, untracked: bool) {
-    let repo = repo_path.to_string();
-    let path = file_path.to_string();
-    let key = diff_warm_key(repo_path, file_path, staged, untracked);
-    let epoch = WARM.lock().map(|c| c.epoch).unwrap_or(0);
-    thread::spawn(move || {
-        if let Ok(result) = diff_file(&repo, &path, staged, untracked) {
-            let mut cache = WARM.lock().unwrap();
-            if cache.epoch == epoch {
-                warm_push(&mut cache.diffs, key, result, 24);
-            }
-        }
-    });
-}
-
-pub fn diff_file_cached(repo_path: &str, file_path: &str, staged: bool, untracked: bool) -> Result<DiffResult, String> {
-    let key = diff_warm_key(repo_path, file_path, staged, untracked);
-    {
-        let mut cache = WARM.lock().unwrap();
-        if let Some(hit) = warm_take(&mut cache.diffs, &key) {
-            return Ok(hit);
-        }
-    }
-    diff_file(repo_path, file_path, staged, untracked)
-}
-
-fn warm_commit(repo_path: &str, hash: &str) {
-    let repo = repo_path.to_string();
-    let hash_s = hash.to_string();
-    let epoch = WARM.lock().map(|c| c.epoch).unwrap_or(0);
-    thread::spawn(move || {
-        let Ok(detail) = commit_detail(&repo, &hash_s) else { return };
-        let first = detail.files.first().map(|f| f.path.clone());
-        {
-            let mut cache = WARM.lock().unwrap();
-            if cache.epoch != epoch {
-                return;
-            }
-            warm_push(&mut cache.details, format!("{}\0{}", repo, hash_s), detail, 32);
-        }
-        if let Some(path) = first {
-            if let Ok(diff) = commit_file_diff(&repo, &hash_s, &path) {
-                let mut cache = WARM.lock().unwrap();
-                if cache.epoch == epoch {
-                    warm_push(&mut cache.detail_diffs, format!("{}\0{}\0{}", repo, hash_s, path), diff, 32);
-                }
-            }
-        }
-    });
-}
-
-pub fn commit_detail_cached(repo_path: &str, hash: &str) -> Result<CommitDetail, String> {
-    let key = format!("{}\0{}", repo_path, hash);
-    {
-        let mut cache = WARM.lock().unwrap();
-        if let Some(hit) = warm_take(&mut cache.details, &key) {
-            return Ok(hit);
-        }
-    }
-    commit_detail(repo_path, hash)
-}
-
-pub fn commit_file_diff_cached(repo_path: &str, hash: &str, file_path: &str) -> Result<DiffResult, String> {
-    let key = format!("{}\0{}\0{}", repo_path, hash, file_path);
-    {
-        let mut cache = WARM.lock().unwrap();
-        if let Some(hit) = warm_take(&mut cache.detail_diffs, &key) {
-            return Ok(hit);
-        }
-    }
-    commit_file_diff(repo_path, hash, file_path)
-}
-
 pub fn stage_files(repo_path: &str, paths: &[String]) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
@@ -716,7 +708,6 @@ pub fn unstage_files(repo_path: &str, paths: &[String]) -> Result<(), String> {
 }
 
 pub fn discard_files(repo_path: &str, paths: &[String]) -> Result<(), String> {
-    warm_clear();
     let st = get_status(repo_path)?;
     let untracked: HashSet<String> = st.unstaged.iter().filter(|f| f.status == "?").map(|f| f.path.clone()).collect();
     let mut tracked: Vec<String> = Vec::new();
@@ -890,9 +881,6 @@ pub fn list_commits(repo_path: &str, limit: i64, path: Option<&str>) -> Vec<Comm
         list.sort_by(|a, b| rank(&a.r#type).cmp(&rank(&b.r#type)).then_with(|| a.name.cmp(&b.name)));
     }
     let commits = parse_log_commits(&r.out(), Some(&ref_map));
-    if let Some(first) = commits.first() {
-        warm_commit(repo_path, &first.hash);
-    }
     commits
 }
 
@@ -940,9 +928,6 @@ pub fn list_file_commits(repo_path: &str, path: &str, limit: i64) -> Vec<CommitS
         return Vec::new();
     }
     let commits = parse_log_commits(&r.out(), None);
-    if let Some(first) = commits.first() {
-        warm_commit(repo_path, &first.hash);
-    }
     commits
 }
 
@@ -953,7 +938,6 @@ pub fn commit_detail(repo_path: &str, hash: &str) -> Result<CommitDetail, String
             "show",
             "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1f%P",
             "--raw",
-            "--numstat",
             "-z",
             "--no-renames",
             "--first-parent",
@@ -989,15 +973,6 @@ pub fn commit_detail(repo_path: &str, hash: &str) -> Result<CommitDetail, String
                     CommitFile { path: p.to_string(), status: normalize_status(&status_char.to_string()), additions: 0, deletions: 0 },
                 );
                 order.push(p.to_string());
-            }
-        } else if tok.contains('\t') {
-            let parts: Vec<&str> = tok.split('\t').collect();
-            if parts.len() >= 3 {
-                let p = parts[2..].join("\t");
-                if let Some(f) = files_by_path.get_mut(&p) {
-                    f.additions = if parts[0] == "-" { 0 } else { parts[0].parse().unwrap_or(0) };
-                    f.deletions = if parts[1] == "-" { 0 } else { parts[1].parse().unwrap_or(0) };
-                }
             }
         }
         i += 1;
@@ -1340,7 +1315,6 @@ pub fn ignore_paths(repo_path: &str, paths: &[String]) -> ActionResult {
     if let Err(e) = fs::write(&file, content) {
         return ActionResult::err(e.to_string());
     }
-    warm_clear();
     ActionResult::ok()
 }
 
@@ -1698,14 +1672,7 @@ pub fn open_repo_at(raw_path: &str) -> OpenResult {
         Ok(top) => {
             let recent = store::add_recent(&top);
             match get_status(&top) {
-                Ok(status) => {
-                    if let Some(first) = status.staged.first() {
-                        warm_diff(&top, &first.path, true, false);
-                    } else if let Some(first) = status.unstaged.first() {
-                        warm_diff(&top, &first.path, false, first.status == "?");
-                    }
-                    OpenResult { ok: true, error: None, status: Some(status), recent: Some(recent) }
-                }
+                Ok(status) => OpenResult { ok: true, error: None, status: Some(status), recent: Some(recent) },
                 Err(e) => OpenResult { ok: false, error: Some(e), status: None, recent: None },
             }
         }
@@ -1754,10 +1721,27 @@ fn parse_name_status(out: &str) -> Vec<(String, String)> {
 }
 
 pub fn compare_branches(repo_path: &str, base: &str, head: &str) -> Result<BranchCompare, String> {
-    let (ok_base, ok_head) = std::thread::scope(|s| {
+    let range_spec = format!("{}...{}", base, head);
+    let (ok_base, ok_head, cnt_r, mb) = std::thread::scope(|s| {
         let h1 = s.spawn(|| verify_ref(repo_path, base));
         let h2 = s.spawn(|| verify_ref(repo_path, head));
-        (h1.join().unwrap_or(false), h2.join().unwrap_or(false))
+        let h3 = s.spawn(|| {
+            run_git(
+                repo_path,
+                &["rev-list", "--left-right", "--count", &range_spec],
+                GitOpts { timeout_ms: Some(15000), ..Default::default() },
+            )
+        });
+        let h4 = s.spawn(|| {
+            let r = run_git(repo_path, &["merge-base", base, head], GitOpts { timeout_ms: Some(10000), ..Default::default() });
+            if r.code == 0 { r.out().trim().to_string() } else { String::new() }
+        });
+        (
+            h1.join().unwrap_or(false),
+            h2.join().unwrap_or(false),
+            h3.join().unwrap_or(GitResult { code: -1, stdout: vec![], stderr: String::new(), overflow: false }),
+            h4.join().unwrap_or_default(),
+        )
     });
     if !ok_base {
         return Err("基准分支不存在".into());
@@ -1765,17 +1749,10 @@ pub fn compare_branches(repo_path: &str, base: &str, head: &str) -> Result<Branc
     if !ok_head {
         return Err("要对比的分支不存在".into());
     }
-    let (mb, fallback) = compare_base_spec(repo_path, base, head);
-    let (from, to) = if fallback { (base.to_string(), head.to_string()) } else { (mb, head.to_string()) };
-    let range_spec = format!("{}...{}", base, head);
-    let (cnt_r, ns_r, num_r) = std::thread::scope(|s| {
-        let h1 = s.spawn(|| {
-            run_git(
-                repo_path,
-                &["rev-list", "--left-right", "--count", &range_spec],
-                GitOpts { timeout_ms: Some(15000), ..Default::default() },
-            )
-        });
+    let fallback = mb.is_empty();
+    let from = if fallback { base.to_string() } else { mb.clone() };
+    let to = head.to_string();
+    let (ns_r, num_r) = std::thread::scope(|s| {
         let h2 = s.spawn(|| {
             run_git(
                 repo_path,
@@ -1790,7 +1767,7 @@ pub fn compare_branches(repo_path: &str, base: &str, head: &str) -> Result<Branc
                 GitOpts { timeout_ms: Some(20000), ..Default::default() },
             )
         });
-        (h1.join().unwrap(), h2.join().unwrap(), h3.join().unwrap())
+        (h2.join().unwrap(), h3.join().unwrap())
     });
     if ns_r.code != 0 {
         return Err(err_line(&ns_r, "Git 命令执行失败"));
@@ -1812,12 +1789,18 @@ pub fn compare_branches(repo_path: &str, base: &str, head: &str) -> Result<Branc
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(BranchCompare { base: base.to_string(), head: head.to_string(), ahead, behind, files, fallback })
+    Ok(BranchCompare { base: base.to_string(), head: head.to_string(), ahead, behind, files, fallback, merge_base: mb })
 }
 
-pub fn compare_file_diff(repo_path: &str, base: &str, head: &str, path: &str) -> Result<DiffResult, String> {
-    let (mb, fallback) = compare_base_spec(repo_path, base, head);
-    let from = if fallback { base.to_string() } else { mb };
+pub fn compare_file_diff(repo_path: &str, base: &str, head: &str, path: &str, merge_base: Option<&str>) -> Result<DiffResult, String> {
+    let (from, fallback) = match merge_base {
+        Some(mb) => {
+            let known = mb.trim();
+            if known.is_empty() { (base.to_string(), true) } else { (known.to_string(), false) }
+        }
+        None => compare_base_spec(repo_path, base, head),
+    };
+    let from = if fallback { base.to_string() } else { from };
     let r = run_git(
         repo_path,
         &["diff", "--no-color", "-U3", "--no-renames", &from, head, "--", path],
@@ -1899,27 +1882,6 @@ fn rewrite_no_index_headers(text: &str, rel: &str, old_missing: bool, new_missin
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn count_diff_stats(text: &str) -> (i64, i64) {
-    let mut in_hunk = false;
-    let mut additions = 0i64;
-    let mut deletions = 0i64;
-    for line in text.split('\n') {
-        if line.starts_with("@@") {
-            in_hunk = true;
-            continue;
-        }
-        if !in_hunk {
-            continue;
-        }
-        if line.starts_with('+') {
-            additions += 1;
-        } else if line.starts_with('-') {
-            deletions += 1;
-        }
-    }
-    (additions, deletions)
 }
 
 pub fn file_branch_diff(repo_path: &str, branch: &str, path: &str) -> Result<FileBranchDiff, String> {
@@ -2090,7 +2052,7 @@ pub fn file_branch_diff(repo_path: &str, branch: &str, path: &str) -> Result<Fil
             });
         }
         text = rewrite_no_index_headers(&text, &rel, base.0, base.1);
-        let (additions, deletions) = count_diff_stats(&text);
+        let (additions, deletions) = diff_stats(&text);
         Ok(FileBranchDiff {
             text,
             binary: false,
@@ -2214,4 +2176,76 @@ pub fn blame_file(repo_path: &str, path: &str) -> Result<BlameData, String> {
     }
     let total_len = lines.len() as i64;
     Ok(BlameData { lines, total, truncated: total > total_len, untracked: None })
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    fn run(dir: &Path, args: &[&str]) {
+        let st = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success(), "git {:?} failed", args);
+    }
+
+    fn tmp_repo(name: &str) -> PathBuf {
+        let repo = std::env::temp_dir().join(format!("gitgui-auth-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&repo);
+        fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q"]);
+        repo
+    }
+
+    #[test]
+    fn base64_encodes_credentials() {
+        assert_eq!(base64_encode(b"alice:secret"), "YWxpY2U6c2VjcmV0");
+        assert_eq!(base64_encode(b"a"), "YQ==");
+        assert_eq!(base64_encode(b"ab"), "YWI=");
+        assert_eq!(base64_encode(b""), "");
+    }
+
+    #[test]
+    fn reuses_original_host_credentials_for_rewritten_remote() {
+        let repo = tmp_repo("rewrite");
+        run(&repo, &["config", "credential.helper", ""]);
+        run(&repo, &["config", "credential.https://proxy.example.test.helper", ""]);
+        run(&repo, &["config", "credential.https://git.example.test.helper", ""]);
+        run(
+            &repo,
+            &[
+                "config",
+                "--add",
+                "credential.https://git.example.test.helper",
+                "!f() { echo username=alice; echo password=secret; }; f",
+            ],
+        );
+        run(&repo, &["config", "remote.origin.url", "https://git.example.test/team/repo.git"]);
+        run(
+            &repo,
+            &[
+                "config",
+                "url.https://proxy.example.test/https://git.example.test/.insteadOf",
+                "https://git.example.test/",
+            ],
+        );
+        let repo_s = repo.to_string_lossy().to_string();
+        let (key, value) = resolve_rewritten_auth(&repo_s, &["push"]).expect("should inject auth");
+        assert_eq!(key, "http.https://proxy.example.test/.extraHeader");
+        assert_eq!(value, "Authorization: Basic YWxpY2U6c2VjcmV0");
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn skips_injection_when_actual_host_has_credentials_or_not_rewritten() {
+        let repo = tmp_repo("norewrite");
+        run(&repo, &["config", "remote.origin.url", "https://git.example.test/team/repo.git"]);
+        let repo_s = repo.to_string_lossy().to_string();
+        assert!(resolve_rewritten_auth(&repo_s, &["push"]).is_none());
+        let _ = fs::remove_dir_all(&repo);
+    }
 }

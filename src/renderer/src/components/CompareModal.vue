@@ -24,6 +24,52 @@ const diffRef = ref<InstanceType<typeof DiffView> | null>(null)
 
 let compareToken = 0
 let diffToken = 0
+const fileDiffCache = new Map<string, DiffResult>()
+const fileDiffInflight = new Map<string, Promise<DiffResult>>()
+let hoverTimer: number | undefined
+let hoverPath = ''
+
+function fileDiffKey(b: string, h: string, path: string): string {
+  return `${b}\0${h}\0${path}`
+}
+
+function fetchFileDiff(b: string, h: string, path: string, mergeBase?: string): Promise<DiffResult> {
+  const key = fileDiffKey(b, h, path)
+  const hit = fileDiffCache.get(key)
+  if (hit) {
+    fileDiffCache.delete(key)
+    fileDiffCache.set(key, hit)
+    return Promise.resolve(hit)
+  }
+  const inflight = fileDiffInflight.get(key)
+  if (inflight) return inflight
+  const promise = window.api.compareFileDiff(b, h, path, mergeBase).then((res) => {
+    fileDiffCache.set(key, res)
+    if (fileDiffCache.size > 80) {
+      const oldest = fileDiffCache.keys().next().value
+      if (oldest) fileDiffCache.delete(oldest)
+    }
+    return res
+  })
+  fileDiffInflight.set(key, promise)
+  promise.then(
+    () => fileDiffInflight.delete(key),
+    () => fileDiffInflight.delete(key)
+  )
+  return promise
+}
+
+function hoverFile(path: string): void {
+  if (path === selectedPath.value) return
+  if (hoverTimer !== undefined) window.clearTimeout(hoverTimer)
+  hoverPath = path
+  hoverTimer = window.setTimeout(() => {
+    hoverTimer = undefined
+    if (hoverPath === path && path !== selectedPath.value && data.value) {
+      void fetchFileDiff(base.value, head.value, path, data.value.mergeBase).catch(() => {})
+    }
+  }, 100)
+}
 
 watch(
   () => state.compare,
@@ -64,8 +110,11 @@ const files = computed(() => data.value?.files ?? [])
 
 const shownFiles = computed(() => {
   const k = q.value.trim().toLowerCase()
-  if (!k) return files.value
-  return files.value.filter((f) => f.path.toLowerCase().includes(k))
+  const list = k ? files.value.filter((f) => f.path.toLowerCase().includes(k)) : files.value
+  return list.map((f) => {
+    const sp = splitPath(f.path)
+    return { ...f, name: sp.name, dir: sp.dir }
+  })
 })
 
 const selectedFile = computed<CompareFile | null>(() => files.value.find((f) => f.path === selectedPath.value) ?? null)
@@ -117,6 +166,8 @@ function statusText(s: string): string {
 async function load(): Promise<void> {
   const tok = ++compareToken
   diffToken++
+  fileDiffCache.clear()
+  fileDiffInflight.clear()
   diffLoading.value = false
   data.value = null
   error.value = ''
@@ -156,8 +207,11 @@ async function selectFile(path: string): Promise<void> {
     return
   }
   diffLoading.value = true
+  const b = base.value
+  const h = head.value
+  const mergeBase = data.value?.mergeBase
   try {
-    const res: DiffResult = await window.api.compareFileDiff(base.value, head.value, path)
+    const res: DiffResult = await fetchFileDiff(b, h, path, mergeBase)
     if (tok !== diffToken) return
     diffText.value = res.text
     diffBinary.value = res.binary
@@ -260,11 +314,12 @@ onMounted(async () => {
               :class="{ on: f.path === selectedPath }"
               :title="f.path"
               @click="selectFile(f.path)"
+              @mouseenter="hoverFile(f.path)"
             >
-              <FileIcon :name="splitPath(f.path).name" :size="17" />
+              <FileIcon :name="f.name" :size="17" />
               <span class="cmp-file-text">
-                <span class="cmp-file-name">{{ splitPath(f.path).name }}</span>
-                <span v-if="splitPath(f.path).dir" class="cmp-file-dir">{{ splitPath(f.path).dir }}</span>
+                <span class="cmp-file-name">{{ f.name }}</span>
+                <span v-if="f.dir" class="cmp-file-dir">{{ f.dir }}</span>
               </span>
               <span class="cmp-file-nums">
                 <span v-if="f.additions" class="add">+{{ f.additions }}</span>
@@ -574,6 +629,8 @@ onMounted(async () => {
   align-items: center;
   gap: 7px;
   text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
   transition: background 0.1s ease;
 }
 

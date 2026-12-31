@@ -140,7 +140,7 @@ async fn git_status() -> Result<RepoStatus, String> {
 #[tauri::command]
 async fn git_diff(path: String, staged: bool, untracked: Option<bool>) -> Result<DiffResult, String> {
     let repo = state::require_repo()?;
-    blocking(move || git::diff_file_cached(&repo, &path, staged, untracked.unwrap_or(false))).await
+    blocking(move || git::diff_file(&repo, &path, staged, untracked.unwrap_or(false))).await
 }
 
 #[tauri::command]
@@ -362,13 +362,13 @@ async fn git_file_commits(path: String, limit: Option<i64>) -> Result<Vec<Commit
 #[tauri::command]
 async fn git_commit_detail(hash: String) -> Result<CommitDetail, String> {
     let repo = state::require_repo()?;
-    blocking(move || git::commit_detail_cached(&repo, &hash)).await
+    blocking(move || git::commit_detail(&repo, &hash)).await
 }
 
 #[tauri::command]
 async fn git_commit_file_diff(hash: String, path: String) -> Result<DiffResult, String> {
     let repo = state::require_repo()?;
-    blocking(move || git::commit_file_diff_cached(&repo, &hash, &path)).await
+    blocking(move || git::commit_file_diff(&repo, &hash, &path)).await
 }
 
 #[tauri::command]
@@ -390,9 +390,14 @@ async fn git_compare_branches(base: String, head: String) -> Result<BranchCompar
 }
 
 #[tauri::command]
-async fn git_compare_file_diff(base: String, head: String, path: String) -> Result<DiffResult, String> {
+async fn git_compare_file_diff(
+    base: String,
+    head: String,
+    path: String,
+    merge_base: Option<String>,
+) -> Result<DiffResult, String> {
     let repo = state::require_repo()?;
-    blocking(move || git::compare_file_diff(&repo, &base, &head, &path)).await
+    blocking(move || git::compare_file_diff(&repo, &base, &head, &path, merge_base.as_deref())).await
 }
 
 #[tauri::command]

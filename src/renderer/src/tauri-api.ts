@@ -92,7 +92,8 @@ export function createTauriApi(): GitApi {
     fileAtCommit: (hash, path) => call<DiffResult>('git_file_at_commit', { hash, path }),
     blameFile: (path) => call<BlameData>('git_blame', { path }),
     compareBranches: (base, head) => call<BranchCompare>('git_compare_branches', { base, head }),
-    compareFileDiff: (base, head, path) => call<DiffResult>('git_compare_file_diff', { base, head, path }),
+    compareFileDiff: (base, head, path, mergeBase) =>
+      call<DiffResult>('git_compare_file_diff', { base, head, path, mergeBase: mergeBase ?? null }),
     fileBranchDiff: (branch, path) => call<FileBranchDiff>('git_file_branch_diff', { branch, path }),
     stats: (key) => call<StatsData>('git_stats', { key: key ?? null }),
     reveal: (path) => call<void>('shell_reveal', { path: path ?? null }),

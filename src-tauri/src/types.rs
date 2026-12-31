@@ -369,6 +369,8 @@ pub struct BranchCompare {
     pub behind: i64,
     pub files: Vec<CompareFile>,
     pub fallback: bool,
+    #[serde(default)]
+    pub merge_base: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -429,6 +431,27 @@ impl PullOutcome {
     }
 }
 
+pub fn diff_stats(text: &str) -> (i64, i64) {
+    let mut in_hunk = false;
+    let mut additions = 0i64;
+    let mut deletions = 0i64;
+    for line in text.split('\n') {
+        if line.starts_with("@@") {
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        if line.starts_with('+') {
+            additions += 1;
+        } else if line.starts_with('-') {
+            deletions += 1;
+        }
+    }
+    (additions, deletions)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffResult {
@@ -436,17 +459,22 @@ pub struct DiffResult {
     pub binary: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(default)]
+    pub additions: i64,
+    #[serde(default)]
+    pub deletions: i64,
 }
 
 impl DiffResult {
     pub fn text(text: String) -> Self {
-        Self { text, binary: false, note: None }
+        let (additions, deletions) = diff_stats(&text);
+        Self { text, binary: false, note: None, additions, deletions }
     }
     pub fn binary() -> Self {
-        Self { text: String::new(), binary: true, note: None }
+        Self { text: String::new(), binary: true, note: None, additions: 0, deletions: 0 }
     }
     pub fn note(note: impl Into<String>) -> Self {
-        Self { text: String::new(), binary: false, note: Some(note.into()) }
+        Self { text: String::new(), binary: false, note: Some(note.into()), additions: 0, deletions: 0 }
     }
 }
 

@@ -236,7 +236,7 @@ async function toggleFull(): Promise<void> {
     const res = await window.api.fileAtCommit(d.hash, p)
     if (seq === fullSeq) fullData.value = res
   } catch (e) {
-    if (seq === fullSeq) fullData.value = { text: '', binary: false, note: translateError(errText(e)) }
+    if (seq === fullSeq) fullData.value = { text: '', binary: false, note: translateError(errText(e)), additions: 0, deletions: 0 }
   } finally {
     if (seq === fullSeq) fullLoading.value = false
   }
@@ -692,9 +692,9 @@ watch(
               @next="detailDiffRef?.nextChange()"
               @open="openDetailFile"
             >
-              <span v-if="activeDetailFile" class="f-count">
-                <span v-if="activeDetailFile.additions" class="add">+{{ activeDetailFile.additions }}</span>
-                <span v-if="activeDetailFile.deletions" class="del">−{{ activeDetailFile.deletions }}</span>
+              <span v-if="state.detailFile" class="f-count">
+                <span v-if="state.detailDiffAdditions" class="add">+{{ state.detailDiffAdditions }}</span>
+                <span v-if="state.detailDiffDeletions" class="del">−{{ state.detailDiffDeletions }}</span>
               </span>
               <button
                 class="fv-btn"
@@ -1260,6 +1260,8 @@ watch(
   padding: 0 8px;
   border-radius: 7px;
   text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
   transition: background 0.1s ease;
 }
 

@@ -59,6 +59,8 @@ export const state = reactive({
   diffText: '',
   diffBinary: false,
   diffNote: '',
+  diffAdditions: 0,
+  diffDeletions: 0,
   diffLoading: false,
   diffSeq: 0,
   commits: [] as CommitSummary[],
@@ -73,6 +75,8 @@ export const state = reactive({
   detailDiffText: '',
   detailDiffBinary: false,
   detailDiffNote: '',
+  detailDiffAdditions: 0,
+  detailDiffDeletions: 0,
   detailDiffLoading: false,
   detailDiffSeq: 0,
   branches: [] as BranchInfo[],
@@ -487,6 +491,8 @@ export async function applyOpen(status: RepoStatus, resetView = true): Promise<v
   state.diffText = ''
   state.diffBinary = false
   state.diffNote = ''
+  state.diffAdditions = 0
+  state.diffDeletions = 0
   state.diffLoading = false
   state.commits = []
   state.commitsLoaded = false
@@ -499,6 +505,8 @@ export async function applyOpen(status: RepoStatus, resetView = true): Promise<v
   state.detailDiffText = ''
   state.detailDiffBinary = false
   state.detailDiffNote = ''
+  state.detailDiffAdditions = 0
+  state.detailDiffDeletions = 0
   state.detailDiffLoading = false
   detailCache.clear()
   detailDiffCache.clear()
@@ -533,7 +541,6 @@ export async function applyOpen(status: RepoStatus, resetView = true): Promise<v
   state.moreMenu = false
   normalizeChangesSelection()
   await loadDiff()
-  scheduleStatsPrefetch(600)
 }
 
 export async function refresh(): Promise<void> {
@@ -561,7 +568,6 @@ export async function manualRefresh(): Promise<void> {
   state.commitsLoaded = false
   if (state.view === 'history') await loadCommits()
   if (state.statsOpen) await loadStats()
-  else scheduleStatsPrefetch(600)
   toast('已刷新')
 }
 
@@ -570,13 +576,10 @@ let diffAgain = false
 let diffWaiters: (() => void)[] = []
 let diffSlowTimer: number | undefined
 
-function clearSlowTimer(which: 'diff' | 'detailDiff'): void {
+function clearSlowTimer(which: 'diff'): void {
   if (which === 'diff' && diffSlowTimer !== undefined) {
     window.clearTimeout(diffSlowTimer)
     diffSlowTimer = undefined
-  } else if (which === 'detailDiff' && ddSlowTimer !== undefined) {
-    window.clearTimeout(ddSlowTimer)
-    ddSlowTimer = undefined
   }
 }
 
@@ -719,6 +722,8 @@ export function loadDiff(): Promise<void> {
       state.diffText = hit.text
       state.diffBinary = hit.binary
       state.diffNote = hit.note ?? ''
+      state.diffAdditions = hit.additions
+      state.diffDeletions = hit.deletions
       state.diffLoading = false
       return Promise.resolve()
     }
@@ -748,6 +753,8 @@ async function drainDiff(): Promise<void> {
           state.diffText = ''
           state.diffBinary = false
           state.diffNote = ''
+          state.diffAdditions = 0
+          state.diffDeletions = 0
           state.diffLoading = false
         } else {
           const key = diffKey(row)
@@ -757,6 +764,8 @@ async function drainDiff(): Promise<void> {
               state.diffText = hit.text
               state.diffBinary = hit.binary
               state.diffNote = hit.note ?? ''
+              state.diffAdditions = hit.additions
+              state.diffDeletions = hit.deletions
               state.diffLoading = false
             }
           } else {
@@ -772,6 +781,8 @@ async function drainDiff(): Promise<void> {
               state.diffText = res.text
               state.diffBinary = res.binary
               state.diffNote = res.note ?? ''
+              state.diffAdditions = res.additions
+              state.diffDeletions = res.deletions
               state.diffLoading = false
             }
           }
@@ -782,6 +793,8 @@ async function drainDiff(): Promise<void> {
           state.diffText = ''
           state.diffBinary = false
           state.diffNote = ''
+          state.diffAdditions = 0
+          state.diffDeletions = 0
           state.diffLoading = false
           toast(errText(e), true)
         }
@@ -1253,7 +1266,6 @@ export async function doCommit(): Promise<void> {
     await refresh()
     if (state.view === 'history') await loadCommits()
     if (state.statsOpen) await loadStats()
-    else scheduleStatsPrefetch(400)
   } catch (e) {
     state.precommitNotice = `提交失败：${errText(e)}`
     toast(state.precommitNotice, true)
@@ -1507,7 +1519,6 @@ let detailWaiters: (() => void)[] = []
 let ddBusy = false
 let ddAgain = false
 let ddWaiters: (() => void)[] = []
-let ddSlowTimer: number | undefined
 
 export function loadDetail(): Promise<void> {
   state.detailSeq++
@@ -1519,10 +1530,11 @@ export function loadDetail(): Promise<void> {
     state.detail = cached
     state.detailFile = cached.files[0]?.path ?? null
     state.detailDiffSeq++
-    clearSlowTimer('detailDiff')
     state.detailDiffText = ''
     state.detailDiffBinary = false
     state.detailDiffNote = ''
+    state.detailDiffAdditions = 0
+    state.detailDiffDeletions = 0
     state.detailDiffLoading = false
     if (state.detailFile) void loadDetailDiff()
     return Promise.resolve()
@@ -1547,11 +1559,12 @@ async function drainDetail(): Promise<void> {
       const waiters = detailWaiters
       detailWaiters = []
       state.detailDiffSeq++
-      clearSlowTimer('detailDiff')
       state.detailDiffLoading = false
       state.detailDiffText = ''
       state.detailDiffBinary = false
       state.detailDiffNote = ''
+      state.detailDiffAdditions = 0
+      state.detailDiffDeletions = 0
       if (!hash) {
         state.detail = null
         state.detailFile = null
@@ -1600,23 +1613,26 @@ export function loadDetailDiff(): Promise<void> {
   const d = state.detail
   const p = state.detailFile
   if (!d || !p) {
-    clearSlowTimer('detailDiff')
     state.detailDiffText = ''
     state.detailDiffBinary = false
     state.detailDiffNote = ''
+    state.detailDiffAdditions = 0
+    state.detailDiffDeletions = 0
     state.detailDiffLoading = false
     return Promise.resolve()
   }
   const key = d.hash + ':' + p
   const hit = detailDiffCache.get(key)
   if (hit) {
-    clearSlowTimer('detailDiff')
     state.detailDiffText = hit.text
     state.detailDiffBinary = hit.binary
     state.detailDiffNote = hit.note ?? ''
+    state.detailDiffAdditions = hit.additions
+    state.detailDiffDeletions = hit.deletions
     state.detailDiffLoading = false
     return Promise.resolve()
   }
+  state.detailDiffLoading = true
   return new Promise<void>((resolve) => {
     ddWaiters.push(resolve)
     if (ddBusy) {
@@ -1637,11 +1653,12 @@ async function drainDetailDiff(): Promise<void> {
       const p = state.detailFile
       const waiters = ddWaiters
       ddWaiters = []
-      clearSlowTimer('detailDiff')
       if (!d || !p) {
         state.detailDiffText = ''
         state.detailDiffBinary = false
         state.detailDiffNote = ''
+        state.detailDiffAdditions = 0
+        state.detailDiffDeletions = 0
         state.detailDiffLoading = false
         for (const w of waiters) w()
         if (!ddAgain) break
@@ -1654,16 +1671,15 @@ async function drainDetailDiff(): Promise<void> {
           state.detailDiffText = hit.text
           state.detailDiffBinary = hit.binary
           state.detailDiffNote = hit.note ?? ''
+          state.detailDiffAdditions = hit.additions
+          state.detailDiffDeletions = hit.deletions
           state.detailDiffLoading = false
         }
         for (const w of waiters) w()
         if (!ddAgain) break
         continue
       }
-      ddSlowTimer = window.setTimeout(() => {
-        ddSlowTimer = undefined
-        if (seq === state.detailDiffSeq) state.detailDiffLoading = true
-      }, 140)
+      if (seq === state.detailDiffSeq) state.detailDiffLoading = true
       try {
         const res = await fetchDetailDiff(d.hash, p)
         detailDiffCache.set(key, res)
@@ -1671,19 +1687,21 @@ async function drainDetailDiff(): Promise<void> {
           const oldest = detailDiffCache.keys().next().value
           if (oldest) detailDiffCache.delete(oldest)
         }
-        clearSlowTimer('detailDiff')
         if (seq === state.detailDiffSeq) {
           state.detailDiffText = res.text
           state.detailDiffBinary = res.binary
           state.detailDiffNote = res.note ?? ''
+          state.detailDiffAdditions = res.additions
+          state.detailDiffDeletions = res.deletions
           state.detailDiffLoading = false
         }
       } catch (e) {
-        clearSlowTimer('detailDiff')
         if (seq === state.detailDiffSeq) {
           state.detailDiffText = ''
           state.detailDiffBinary = false
           state.detailDiffNote = ''
+          state.detailDiffAdditions = 0
+          state.detailDiffDeletions = 0
           state.detailDiffLoading = false
           toast(errText(e), true)
         }
@@ -1716,9 +1734,7 @@ export function moveDetailFile(delta: number): void {
 }
 
 let statsLoadedKey = ''
-let statsPrefetch: { key: string; data: StatsData } | null = null
 let statsInflight: { key: string; promise: Promise<StatsData> } | null = null
-let statsPrefetchTimer: number | undefined
 let statsSeq = 0
 
 /** 统计结果关联键：仓库路径 + HEAD + 已跟踪文件变动概况（暂存/未暂存条目数变化时需重取文件数） */
@@ -1730,11 +1746,6 @@ function statsKey(): string {
 
 function resetStatsState(): void {
   statsSeq++
-  if (statsPrefetchTimer !== undefined) {
-    window.clearTimeout(statsPrefetchTimer)
-    statsPrefetchTimer = undefined
-  }
-  statsPrefetch = null
   statsInflight = null
   statsLoadedKey = ''
   state.stats = null
@@ -1753,47 +1764,11 @@ function startStatsRequest(key: string): Promise<StatsData> {
   return promise
 }
 
-/** 空闲时预取统计，进入统计页可直接呈现 */
-export function scheduleStatsPrefetch(delay = 450): void {
-  if (!state.status || !state.status.head || state.status.unborn) return
-  if (statsPrefetchTimer !== undefined) window.clearTimeout(statsPrefetchTimer)
-  statsPrefetchTimer = window.setTimeout(() => {
-    statsPrefetchTimer = undefined
-    void prefetchStats()
-  }, delay)
-}
-
-async function prefetchStats(): Promise<void> {
-  if (!state.status || !state.status.head || state.status.unborn || state.busy) return
-  const key = statsKey()
-  if (!key) return
-  if (state.stats && statsLoadedKey === key) return
-  if (statsPrefetch?.key === key) return
-  if (state.statsOpen) {
-    if (!state.stats || statsLoadedKey !== key) await loadStats()
-    return
-  }
-  try {
-    const data = await startStatsRequest(key)
-    if (statsKey() === key) statsPrefetch = { key, data }
-  } catch {
-    /* 预取失败静默，进入统计页时再展示错误 */
-  }
-}
-
 export async function loadStats(): Promise<void> {
   if (!state.status) return
   const key = statsKey()
   const seq = ++statsSeq
   if (state.stats && statsLoadedKey === key) {
-    state.statsError = ''
-    state.statsLoading = false
-    return
-  }
-  if (statsPrefetch && statsPrefetch.key === key) {
-    state.stats = statsPrefetch.data
-    statsLoadedKey = key
-    statsPrefetch = null
     state.statsError = ''
     state.statsLoading = false
     return
@@ -1852,7 +1827,6 @@ async function afterHeadChange(): Promise<void> {
   state.commitsLoaded = false
   if (state.view === 'history') await loadCommits()
   if (state.statsOpen) await loadStats()
-  else scheduleStatsPrefetch(400)
 }
 
 export async function doSwitchBranch(name: string): Promise<void> {
@@ -2168,7 +2142,6 @@ export async function doSync(kind: 'fetch' | 'pull' | 'push'): Promise<void> {
     await refresh()
     if (state.view === 'history') await loadCommits()
     if (state.statsOpen) await loadStats()
-    else scheduleStatsPrefetch(400)
     if (errorToastSeq === errBefore) toast(kind === 'fetch' ? '已抓取' : publishing ? '分支已发布' : '已推送')
   } catch (e) {
     toast(errText(e), true)
@@ -2184,7 +2157,6 @@ async function afterPullDone(msg: string, warning?: string): Promise<void> {
   await refresh()
   if (state.view === 'history') await loadCommits()
   if (state.statsOpen) await loadStats()
-  else scheduleStatsPrefetch(400)
   if (warning) toast(warning, true)
   else if (errorToastSeq === errBefore) toast(msg)
 }
@@ -2507,7 +2479,6 @@ async function runAutoRefresh(): Promise<void> {
     await loadDiff()
     if (headChanged) {
       state.commitsLoaded = false
-      scheduleStatsPrefetch(400)
     }
     if (state.view === 'history' && !state.commitsLoaded) await loadCommits()
   } catch {
